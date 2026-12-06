@@ -1,0 +1,6 @@
+CREATE TABLE warehouses
+(
+    id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name     VARCHAR(150) NOT NULL,
+    location VARCHAR(255) NOT NULL
+);
