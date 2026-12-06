@@ -11,3 +11,9 @@ Content-Type: application/json
 
 ### fetch all products
 GET http://localhost:8080/api/products
+
+### fetch product by ID (exists)
+GET http://localhost:8080/api/products/1
+
+### fetch product by ID (does not exist)
+GET http://localhost:8080/api/products/999
