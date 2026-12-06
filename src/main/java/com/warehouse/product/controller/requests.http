@@ -1,0 +1,13 @@
+### create a new product
+POST http://localhost:8080/api/products
+Content-Type: application/json
+
+{
+  "sku": "LAPTOP-002",
+  "name": "Dell Laptop",
+  "description": "Business laptop",
+  "price": 3500.00
+}
+
+### fetch all products
+GET http://localhost:8080/api/products
