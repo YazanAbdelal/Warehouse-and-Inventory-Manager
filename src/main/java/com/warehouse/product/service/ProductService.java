@@ -67,4 +67,13 @@ public class ProductService {
         return Optional.of(productRepository.save(product));
     }
 
+    public boolean deleteProduct(Long id) {
+
+        if (!productRepository.existsById(id)) {
+            return false;
+        }
+
+        productRepository.deleteById(id);
+        return true;
+    }
 }

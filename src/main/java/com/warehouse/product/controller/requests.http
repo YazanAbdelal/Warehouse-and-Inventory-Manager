@@ -28,3 +28,6 @@ Content-Type: application/json
   "description": "Updated business laptop",
   "price": 4200.00
 }
+
+### delete product by ID
+DELETE http://localhost:8080/api/products/1
