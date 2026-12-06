@@ -17,3 +17,14 @@ GET http://localhost:8080/api/products/1
 
 ### fetch product by ID (does not exist)
 GET http://localhost:8080/api/products/999
+
+### update product by ID (exists)
+PUT http://localhost:8080/api/products/1
+Content-Type: application/json
+
+{
+  "sku": "LAPTOP-001",
+  "name": "Dell Laptop Pro",
+  "description": "Updated business laptop",
+  "price": 4200.00
+}

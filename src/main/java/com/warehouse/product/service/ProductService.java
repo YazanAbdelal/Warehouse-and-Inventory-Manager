@@ -43,4 +43,28 @@ public class ProductService {
         return productRepository.save(product);
     }
 
+    public Optional<Product> updateProduct(Long id, ProductRequest request) {
+
+        Optional<Product> optionalProduct = productRepository.findById(id);
+
+        if (optionalProduct.isEmpty()) {
+            return Optional.empty();
+        }
+
+        if (productRepository.existsBySkuAndIdNot(request.sku(), id)) {
+            throw new IllegalArgumentException(
+                    "Another product with SKU " + request.sku() + " already exists"
+            );
+        }
+
+        Product product = optionalProduct.get();
+
+        product.setSku(request.sku());
+        product.setName(request.name());
+        product.setDescription(request.description());
+        product.setPrice(request.price());
+
+        return Optional.of(productRepository.save(product));
+    }
+
 }
