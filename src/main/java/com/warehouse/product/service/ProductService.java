@@ -4,6 +4,7 @@ import com.warehouse.product.dto.ProductRequest;
 import com.warehouse.product.entity.Product;
 import com.warehouse.product.repository.ProductRepository;
 import org.springframework.stereotype.Service;
+import com.warehouse.common.exception.DuplicateResourceException;
 
 import java.util.List;
 import java.util.Optional;
@@ -28,7 +29,7 @@ public class ProductService {
     public Product createProduct(ProductRequest request) {
 
         if (productRepository.existsBySku(request.sku())) {
-            throw new IllegalArgumentException(
+            throw new DuplicateResourceException(
                     "Product with SKU " + request.sku() + " already exists"
             );
         }

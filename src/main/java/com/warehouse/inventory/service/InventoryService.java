@@ -8,6 +8,8 @@ import com.warehouse.warehouse.entity.Warehouse;
 import com.warehouse.warehouse.repository.WarehouseRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.warehouse.common.exception.ResourceNotFoundException;
+import com.warehouse.common.exception.DuplicateResourceException;
 
 import java.util.List;
 
@@ -36,18 +38,18 @@ public class InventoryService {
     ) {
         Product product = productRepository.findById(productId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Product not found")
+                        new ResourceNotFoundException("Product not found")
                 );
 
         Warehouse warehouse = warehouseRepository.findById(warehouseId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Warehouse not found")
+                        new ResourceNotFoundException("Warehouse not found")
                 );
 
         if (inventoryRepository
                 .findByProductIdAndWarehouseId(productId, warehouseId)
                 .isPresent()) {
-            throw new IllegalArgumentException(
+            throw new DuplicateResourceException(
                     "Inventory record already exists for this product and warehouse"
             );
         }
