@@ -7,6 +7,8 @@ import com.warehouse.inventory.service.InventoryService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import com.warehouse.inventory.dto.InventoryAdjustmentRequest;
+import com.warehouse.inventory.dto.InventoryMovementResponse;
 
 import java.util.List;
 
@@ -53,6 +55,22 @@ public class InventoryController {
                 .stream()
                 .map(this::toInventoryResponse)
                 .toList();
+    }
+
+    @PostMapping("/inventory/adjustments")
+    @ResponseStatus(HttpStatus.OK)
+    public InventoryResponse adjustInventory(
+            @Valid @RequestBody InventoryAdjustmentRequest request
+    ) {
+        Inventory inventory = inventoryService.adjustInventory(request);
+        return toInventoryResponse(inventory);
+    }
+
+    @GetMapping("/inventory/{inventoryId}/movements")
+    public List<InventoryMovementResponse> getInventoryMovements(
+            @PathVariable Long inventoryId
+    ) {
+        return inventoryService.getInventoryMovements(inventoryId);
     }
 
     private InventoryResponse toInventoryResponse(Inventory inventory) {

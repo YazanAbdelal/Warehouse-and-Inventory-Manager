@@ -10,6 +10,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.common.exception.DuplicateResourceException;
+import com.warehouse.inventory.repository.InventoryMovementRepository;
+import com.warehouse.inventory.dto.InventoryAdjustmentRequest;
+import com.warehouse.inventory.entity.InventoryMovement;
+import com.warehouse.inventory.entity.InventoryMovementType;
+import com.warehouse.common.exception.ResourceNotFoundException;
+import com.warehouse.inventory.dto.InventoryMovementResponse;
 
 import java.util.List;
 
@@ -19,15 +25,18 @@ public class InventoryService {
     private final InventoryRepository inventoryRepository;
     private final ProductRepository productRepository;
     private final WarehouseRepository warehouseRepository;
+    private final InventoryMovementRepository inventoryMovementRepository;
 
     public InventoryService(
             InventoryRepository inventoryRepository,
             ProductRepository productRepository,
-            WarehouseRepository warehouseRepository
+            WarehouseRepository warehouseRepository,
+            InventoryMovementRepository inventoryMovementRepository
     ) {
         this.inventoryRepository = inventoryRepository;
         this.productRepository = productRepository;
         this.warehouseRepository = warehouseRepository;
+        this.inventoryMovementRepository = inventoryMovementRepository;
     }
 
     @Transactional
@@ -67,5 +76,83 @@ public class InventoryService {
     @Transactional(readOnly = true)
     public List<Inventory> getInventoryByProduct(Long productId) {
         return inventoryRepository.findAllByProductId(productId);
+    }
+
+    @Transactional
+    public Inventory adjustInventory(InventoryAdjustmentRequest request) {
+
+        if (request.quantityChange() == 0) {
+            throw new IllegalArgumentException(
+                    "Quantity change cannot be zero"
+            );
+        }
+
+        Inventory inventory = inventoryRepository
+                .findByProductIdAndWarehouseId(
+                        request.productId(),
+                        request.warehouseId()
+                )
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Inventory record not found")
+                );
+
+        int updatedRows = inventoryRepository.adjustOnHand(
+                inventory.getId(),
+                request.quantityChange()
+        );
+
+        if (updatedRows == 0) {
+            throw new IllegalArgumentException(
+                    "Adjustment would reduce on-hand stock below reserved quantity"
+            );
+        }
+
+        Inventory updatedInventory = inventoryRepository
+                .findByProductIdAndWarehouseId(
+                        request.productId(),
+                        request.warehouseId()
+                )
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Inventory record not found")
+                );
+
+        InventoryMovementType movementType =
+                request.quantityChange() > 0
+                        ? InventoryMovementType.STOCK_RECEIVED
+                        : InventoryMovementType.STOCK_ADJUSTED;
+
+        InventoryMovement movement = new InventoryMovement(
+                updatedInventory,
+                movementType,
+                request.quantityChange(),
+                0,
+                request.reason()
+        );
+
+        inventoryMovementRepository.save(movement);
+
+        return updatedInventory;
+    }
+
+    @Transactional(readOnly = true)
+    public List<InventoryMovementResponse> getInventoryMovements(Long inventoryId) {
+
+        if (!inventoryRepository.existsById(inventoryId)) {
+            throw new ResourceNotFoundException("Inventory record not found");
+        }
+
+        return inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventoryId)
+                .stream()
+                .map(movement -> new InventoryMovementResponse(
+                        movement.getId(),
+                        movement.getInventory().getId(),
+                        movement.getMovementType().name(),
+                        movement.getOnHandChange(),
+                        movement.getReservedChange(),
+                        movement.getReason(),
+                        movement.getCreatedAt()
+                ))
+                .toList();
     }
 }
