@@ -36,5 +36,18 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
             @Param("quantityChange") Integer quantityChange
     );
 
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Inventory i
+            SET i.reserved = i.reserved + :quantity,
+                i.version = i.version + 1
+            WHERE i.id = :inventoryId
+              AND i.onHand - i.reserved >= :quantity
+            """)
+    int reserveStock(
+            @Param("inventoryId") Long inventoryId,
+            @Param("quantity") Integer quantity
+    );
+
 
 }
