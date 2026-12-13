@@ -1,0 +1,226 @@
+package com.warehouse.inventory.service;
+
+import com.warehouse.product.entity.Product;
+import com.warehouse.warehouse.entity.Warehouse;
+
+import java.math.BigDecimal;
+
+import com.warehouse.inventory.repository.InventoryRepository;
+import com.warehouse.inventory.repository.InventoryMovementRepository;
+import com.warehouse.product.repository.ProductRepository;
+import com.warehouse.warehouse.repository.WarehouseRepository;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import com.warehouse.inventory.dto.InventoryAdjustmentRequest;
+import com.warehouse.inventory.entity.Inventory;
+import com.warehouse.inventory.entity.InventoryMovement;
+import com.warehouse.inventory.entity.InventoryMovementType;
+
+import java.util.Optional;
+
+import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.mockito.ArgumentCaptor;
+
+import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.springframework.test.util.ReflectionTestUtils;
+
+@ExtendWith(MockitoExtension.class)
+class InventoryServiceTest {
+
+    @Mock
+    private InventoryRepository inventoryRepository;
+
+    @Mock
+    private ProductRepository productRepository;
+
+    @Mock
+    private WarehouseRepository warehouseRepository;
+
+    @Mock
+    private InventoryMovementRepository inventoryMovementRepository;
+
+    @InjectMocks
+    private InventoryService inventoryService;
+
+    @Test
+    void adjustInventory_shouldIncreaseStockAndSaveMovement() {
+        // Arrange
+        InventoryAdjustmentRequest request =
+                new InventoryAdjustmentRequest(
+                        2L,
+                        1L,
+                        5,
+                        "Received new stock"
+                );
+
+        Product product = new Product(
+                "SKU-001",
+                "Laptop",
+                "Test product",
+                new BigDecimal("100.00")
+        );
+
+        Warehouse warehouse = new Warehouse(
+                "Main Warehouse",
+                "Haifa"
+        );
+
+        Inventory inventory = new Inventory(
+                product,
+                warehouse,
+                15
+        );
+
+        Inventory updatedInventory = new Inventory(
+                product,
+                warehouse,
+                20
+        );
+
+        // Set IDs before defining Mockito stubs
+        ReflectionTestUtils.setField(inventory, "id", 1L);
+        ReflectionTestUtils.setField(updatedInventory, "id", 1L);
+
+        // First lookup returns the original inventory.
+        // Second lookup returns the updated inventory.
+        when(inventoryRepository.findByProductIdAndWarehouseId(2L, 1L))
+                .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
+
+        when(inventoryRepository.adjustOnHand(1L, 5))
+                .thenReturn(1);
+        // Act
+
+        Inventory result = inventoryService.adjustInventory(request);
+
+        // Assert
+
+        assertEquals(20, result.getOnHand());
+        assertEquals(0, result.getReserved());
+        assertEquals(20, result.getAvailable());
+
+        verify(inventoryRepository).adjustOnHand(1L, 5);
+
+        ArgumentCaptor<InventoryMovement> movementCaptor =
+                ArgumentCaptor.forClass(InventoryMovement.class);
+
+        verify(inventoryMovementRepository).save(movementCaptor.capture());
+
+        InventoryMovement savedMovement = movementCaptor.getValue();
+
+        assertEquals(InventoryMovementType.STOCK_RECEIVED, savedMovement.getMovementType());
+        assertEquals(5, savedMovement.getOnHandChange());
+        assertEquals(0, savedMovement.getReservedChange());
+        assertEquals("Received new stock", savedMovement.getReason());
+    }
+
+    @Test
+    void adjustInventory_shouldDecreaseStockAndSaveMovement() {
+        // Arrange
+        InventoryAdjustmentRequest request =
+                new InventoryAdjustmentRequest(
+                        2L,
+                        1L,
+                        -5,
+                        "Damaged items"
+                );
+
+        Product product = new Product(
+                "SKU-001",
+                "Laptop",
+                "Test product",
+                new BigDecimal("100.00")
+        );
+
+        Warehouse warehouse = new Warehouse(
+                "Main Warehouse",
+                "Haifa"
+        );
+
+        Inventory inventory = new Inventory(product, warehouse, 15);
+        Inventory updatedInventory = new Inventory(product, warehouse, 10);
+
+        ReflectionTestUtils.setField(inventory, "id", 1L);
+        ReflectionTestUtils.setField(updatedInventory, "id", 1L);
+
+        when(inventoryRepository.findByProductIdAndWarehouseId(2L, 1L))
+                .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
+
+        when(inventoryRepository.adjustOnHand(1L, -5))
+                .thenReturn(1);
+
+        // Act
+        Inventory result = inventoryService.adjustInventory(request);
+
+        // Assert
+        assertEquals(10, result.getOnHand());
+        assertEquals(0, result.getReserved());
+        assertEquals(10, result.getAvailable());
+
+        verify(inventoryRepository).adjustOnHand(1L, -5);
+
+        ArgumentCaptor<InventoryMovement> movementCaptor =
+                ArgumentCaptor.forClass(InventoryMovement.class);
+
+        verify(inventoryMovementRepository).save(movementCaptor.capture());
+
+        InventoryMovement savedMovement = movementCaptor.getValue();
+
+        assertEquals(InventoryMovementType.STOCK_ADJUSTED, savedMovement.getMovementType());
+        assertEquals(-5, savedMovement.getOnHandChange());
+        assertEquals(0, savedMovement.getReservedChange());
+        assertEquals("Damaged items", savedMovement.getReason());
+    }
+
+    @Test
+    void adjustInventory_shouldThrowExceptionWhenReducingBelowReservedStock() {
+        // Arrange
+        InventoryAdjustmentRequest request =
+                new InventoryAdjustmentRequest(
+                        2L,
+                        1L,
+                        -6,
+                        "Damaged items"
+                );
+
+        Product product = new Product(
+                "SKU-001",
+                "Laptop",
+                "Test product",
+                new BigDecimal("100.00")
+        );
+
+        Warehouse warehouse = new Warehouse(
+                "Main Warehouse",
+                "Haifa"
+        );
+
+        Inventory inventory = new Inventory(product, warehouse, 15);
+        inventory.setReserved(10);
+
+        ReflectionTestUtils.setField(inventory, "id", 1L);
+
+        when(inventoryRepository.findByProductIdAndWarehouseId(2L, 1L))
+                .thenReturn(Optional.of(inventory));
+
+        when(inventoryRepository.adjustOnHand(1L, -6))
+                .thenReturn(0);
+
+        // Act & Assert
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> inventoryService.adjustInventory(request)
+        );
+
+        verify(inventoryRepository).adjustOnHand(1L, -6);
+
+        verify(inventoryMovementRepository, never()).save(any());
+    }
+
+}
