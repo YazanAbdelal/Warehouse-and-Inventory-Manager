@@ -288,4 +288,150 @@ class InventoryRepositoryIntegrationTest {
         }
     }
 
+    @Test
+    void reserveStock_shouldRejectZeroQuantity() {
+        // Arrange
+        Product product = productRepository.save(
+                new Product("TEST-SKU-6", "Test Product 6", null, new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 6", "Haifa")
+        );
+
+        Inventory inventory = inventoryRepository.save(
+                new Inventory(product, warehouse, 10)
+        );
+
+        // Act
+        int rowsUpdated = inventoryRepository.reserveStock(
+                inventory.getId(), 0
+        );
+
+        // Assert
+        assertEquals(0, rowsUpdated);
+
+        Inventory updated = inventoryRepository.findById(inventory.getId()).orElseThrow();
+
+        assertEquals(10, updated.getOnHand());
+        assertEquals(0, updated.getReserved());
+    }
+
+    @Test
+    void reserveStock_shouldRejectNegativeQuantity() {
+        // Arrange
+        Product product = productRepository.save(
+                new Product("TEST-SKU-7", "Test Product 7", null, new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 7", "Haifa")
+        );
+
+        Inventory inventory = inventoryRepository.save(
+                new Inventory(product, warehouse, 10)
+        );
+
+        // Act
+        int rowsUpdated = inventoryRepository.reserveStock(
+                inventory.getId(), -5
+        );
+
+        // Assert
+        assertEquals(0, rowsUpdated);
+
+        Inventory updated = inventoryRepository.findById(inventory.getId()).orElseThrow();
+
+        assertEquals(10, updated.getOnHand());
+        assertEquals(0, updated.getReserved());
+    }
+
+    @Test
+    void releaseReservation_shouldReleaseReservedStock() {
+        Product product = productRepository.save(
+                new Product("TEST-SKU-8", "Test Product 8", null, new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 8", "Haifa")
+        );
+
+        Inventory inventory = inventoryRepository.save(
+                new Inventory(product, warehouse, 10)
+        );
+
+        inventory.setReserved(7);
+        inventoryRepository.saveAndFlush(inventory);
+
+        int rowsUpdated = inventoryRepository.releaseReservation(
+                inventory.getId(), 4
+        );
+
+        assertEquals(1, rowsUpdated);
+
+        Inventory updated = inventoryRepository.findById(inventory.getId()).orElseThrow();
+
+        assertEquals(10, updated.getOnHand());
+        assertEquals(3, updated.getReserved());
+        assertEquals(7, updated.getAvailable());
+    }
+
+    @Test
+    void releaseReservation_shouldNotReleaseMoreThanReserved() {
+        Product product = productRepository.save(
+                new Product("TEST-SKU-9", "Test Product 9", null, new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 9", "Haifa")
+        );
+
+        Inventory inventory = inventoryRepository.save(
+                new Inventory(product, warehouse, 10)
+        );
+
+        inventory.setReserved(3);
+        inventoryRepository.saveAndFlush(inventory);
+
+        int rowsUpdated = inventoryRepository.releaseReservation(
+                inventory.getId(), 4
+        );
+
+        assertEquals(0, rowsUpdated);
+
+        Inventory updated = inventoryRepository.findById(inventory.getId()).orElseThrow();
+
+        assertEquals(10, updated.getOnHand());
+        assertEquals(3, updated.getReserved());
+    }
+
+    @Test
+    void releaseReservation_shouldRejectNegativeQuantity() {
+        Product product = productRepository.save(
+                new Product("TEST-SKU-10", "Test Product 10", null, new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 10", "Haifa")
+        );
+
+        Inventory inventory = inventoryRepository.save(
+                new Inventory(product, warehouse, 10)
+        );
+
+        inventory.setReserved(3);
+        inventoryRepository.saveAndFlush(inventory);
+
+        int rowsUpdated = inventoryRepository.releaseReservation(
+                inventory.getId(), -2
+        );
+
+        assertEquals(0, rowsUpdated);
+
+        Inventory updated = inventoryRepository.findById(inventory.getId()).orElseThrow();
+
+        assertEquals(10, updated.getOnHand());
+        assertEquals(3, updated.getReserved());
+    }
+
 }

@@ -43,11 +43,21 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
                 i.version = i.version + 1
             WHERE i.id = :inventoryId
               AND i.onHand - i.reserved >= :quantity
+              AND :quantity > 0
             """)
-    int reserveStock(
-            @Param("inventoryId") Long inventoryId,
-            @Param("quantity") Integer quantity
-    );
+    int reserveStock(@Param("inventoryId") Long inventoryId,
+                     @Param("quantity") Integer quantity);
 
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Inventory i
+            SET i.reserved = i.reserved - :quantity,
+                i.version = i.version + 1
+            WHERE i.id = :inventoryId
+              AND :quantity > 0
+              AND i.reserved >= :quantity
+            """)
+    int releaseReservation(@Param("inventoryId") Long inventoryId,
+                           @Param("quantity") Integer quantity);
 
 }
