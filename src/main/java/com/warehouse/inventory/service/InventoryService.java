@@ -155,4 +155,50 @@ public class InventoryService {
                 ))
                 .toList();
     }
+
+    @Transactional
+    public Inventory releaseReservation(
+            Long inventoryId,
+            Integer quantity,
+            String reason
+    ) {
+        if (quantity == null || quantity <= 0) {
+            throw new IllegalArgumentException(
+                    "Quantity must be greater than zero"
+            );
+        }
+
+        Inventory inventory = inventoryRepository.findById(inventoryId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Inventory record not found")
+                );
+
+        int updatedRows = inventoryRepository.releaseReservation(
+                inventoryId,
+                quantity
+        );
+
+        if (updatedRows == 0) {
+            throw new IllegalArgumentException(
+                    "Cannot release more stock than currently reserved"
+            );
+        }
+
+        Inventory updatedInventory = inventoryRepository.findById(inventoryId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Inventory record not found")
+                );
+
+        InventoryMovement movement = new InventoryMovement(
+                updatedInventory,
+                InventoryMovementType.RESERVATION_RELEASED,
+                0,
+                -quantity,
+                reason
+        );
+
+        inventoryMovementRepository.save(movement);
+
+        return updatedInventory;
+    }
 }
