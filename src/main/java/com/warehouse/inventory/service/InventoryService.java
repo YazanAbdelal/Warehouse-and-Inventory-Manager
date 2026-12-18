@@ -201,4 +201,37 @@ public class InventoryService {
 
         return updatedInventory;
     }
+
+    @Transactional
+    public Inventory dispatchStock(Long inventoryId, Integer quantity, String reason) {
+        if (quantity == null || quantity <= 0) {
+            throw new IllegalArgumentException("Quantity must be greater than zero");
+        }
+
+        inventoryRepository.findById(inventoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Inventory record not found"));
+
+        int updatedRows = inventoryRepository.dispatchStock(inventoryId, quantity);
+
+        if (updatedRows == 0) {
+            throw new IllegalArgumentException(
+                    "Cannot dispatch more stock than currently reserved"
+            );
+        }
+
+        Inventory updatedInventory = inventoryRepository.findById(inventoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Inventory record not found"));
+
+        InventoryMovement movement = new InventoryMovement(
+                updatedInventory,
+                InventoryMovementType.STOCK_DISPATCHED,
+                -quantity,
+                -quantity,
+                reason
+        );
+
+        inventoryMovementRepository.save(movement);
+
+        return updatedInventory;
+    }
 }

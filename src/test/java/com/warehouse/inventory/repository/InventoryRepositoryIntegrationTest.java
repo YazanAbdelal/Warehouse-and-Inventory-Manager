@@ -434,4 +434,137 @@ class InventoryRepositoryIntegrationTest {
         assertEquals(3, updated.getReserved());
     }
 
+    @Test
+    void dispatchStock_shouldDecreaseOnHandAndReservedStock() {
+        // Arrange
+        Product product = productRepository.save(
+                new Product("TEST-SKU-11", "Test Product 11", null,
+                        new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 11", "Haifa")
+        );
+
+        Inventory inventory = new Inventory(product, warehouse, 15);
+        inventory.setReserved(5);
+
+        inventory = inventoryRepository.saveAndFlush(inventory);
+
+        // Act
+        int rowsUpdated = inventoryRepository.dispatchStock(
+                inventory.getId(), 3
+        );
+
+        // Assert
+        assertEquals(1, rowsUpdated);
+
+        Inventory updated = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+
+        assertEquals(12, updated.getOnHand());
+        assertEquals(2, updated.getReserved());
+        assertEquals(10, updated.getAvailable());
+    }
+
+    @Test
+    void dispatchStock_shouldNotDispatchMoreThanReserved() {
+        // Arrange
+        Product product = productRepository.save(
+                new Product("TEST-SKU-12", "Test Product 12", null,
+                        new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 12", "Haifa")
+        );
+
+        Inventory inventory = new Inventory(product, warehouse, 15);
+        inventory.setReserved(3);
+
+        inventory = inventoryRepository.saveAndFlush(inventory);
+
+        // Act
+        int rowsUpdated = inventoryRepository.dispatchStock(
+                inventory.getId(), 4
+        );
+
+        // Assert
+        assertEquals(0, rowsUpdated);
+
+        Inventory updated = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+
+        assertEquals(15, updated.getOnHand());
+        assertEquals(3, updated.getReserved());
+        assertEquals(12, updated.getAvailable());
+    }
+
+    @Test
+    void dispatchStock_shouldRejectZeroQuantity() {
+        // Arrange
+        Product product = productRepository.save(
+                new Product("TEST-SKU-13", "Test Product 13", null,
+                        new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 13", "Haifa")
+        );
+
+        Inventory inventory = new Inventory(product, warehouse, 10);
+        inventory.setReserved(5);
+
+        inventory = inventoryRepository.saveAndFlush(inventory);
+
+        // Act
+        int rowsUpdated = inventoryRepository.dispatchStock(
+                inventory.getId(), 0
+        );
+
+        // Assert
+        assertEquals(0, rowsUpdated);
+
+        Inventory updated = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+
+        assertEquals(10, updated.getOnHand());
+        assertEquals(5, updated.getReserved());
+    }
+
+    @Test
+    void dispatchStock_shouldRejectNegativeQuantity() {
+        // Arrange
+        Product product = productRepository.save(
+                new Product("TEST-SKU-14", "Test Product 14", null,
+                        new BigDecimal("10.00"))
+        );
+
+        Warehouse warehouse = warehouseRepository.save(
+                new Warehouse("Test Warehouse 14", "Haifa")
+        );
+
+        Inventory inventory = new Inventory(product, warehouse, 10);
+        inventory.setReserved(5);
+
+        inventory = inventoryRepository.saveAndFlush(inventory);
+
+        // Act
+        int rowsUpdated = inventoryRepository.dispatchStock(
+                inventory.getId(), -2
+        );
+
+        // Assert
+        assertEquals(0, rowsUpdated);
+
+        Inventory updated = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+
+        assertEquals(10, updated.getOnHand());
+        assertEquals(5, updated.getReserved());
+    }
 }

@@ -355,4 +355,137 @@ class InventoryServiceTest {
 
         verifyNoInteractions(inventoryMovementRepository);
     }
+
+
+    @Test
+    void dispatchStock_shouldDispatchReservedStockAndSaveMovement() {
+        // Arrange
+        Product product = new Product(
+                "SKU-001",
+                "Laptop",
+                "Test product",
+                new BigDecimal("100.00")
+        );
+
+        Warehouse warehouse = new Warehouse(
+                "Main Warehouse",
+                "Haifa"
+        );
+
+        Inventory inventory = new Inventory(product, warehouse, 15);
+        inventory.setReserved(5);
+
+        Inventory updatedInventory = new Inventory(product, warehouse, 12);
+        updatedInventory.setReserved(2);
+
+        ReflectionTestUtils.setField(inventory, "id", 1L);
+        ReflectionTestUtils.setField(updatedInventory, "id", 1L);
+
+        when(inventoryRepository.findById(1L))
+                .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
+
+        when(inventoryRepository.dispatchStock(1L, 3))
+                .thenReturn(1);
+
+        // Act
+        Inventory result = inventoryService.dispatchStock(
+                1L,
+                3,
+                "Order fulfilled"
+        );
+
+        // Assert
+        assertEquals(12, result.getOnHand());
+        assertEquals(2, result.getReserved());
+        assertEquals(10, result.getAvailable());
+
+        verify(inventoryRepository).dispatchStock(1L, 3);
+
+        ArgumentCaptor<InventoryMovement> movementCaptor =
+                ArgumentCaptor.forClass(InventoryMovement.class);
+
+        verify(inventoryMovementRepository).save(movementCaptor.capture());
+
+        InventoryMovement savedMovement = movementCaptor.getValue();
+
+        assertEquals(
+                InventoryMovementType.STOCK_DISPATCHED,
+                savedMovement.getMovementType()
+        );
+        assertEquals(-3, savedMovement.getOnHandChange());
+        assertEquals(-3, savedMovement.getReservedChange());
+        assertEquals("Order fulfilled", savedMovement.getReason());
+    }
+
+    @Test
+    void dispatchStock_shouldThrowExceptionWhenDispatchingMoreThanReserved() {
+        // Arrange
+        Inventory inventory = mock(Inventory.class);
+
+        when(inventoryRepository.findById(1L))
+                .thenReturn(Optional.of(inventory));
+
+        when(inventoryRepository.dispatchStock(1L, 6))
+                .thenReturn(0);
+
+        // Act & Assert
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> inventoryService.dispatchStock(
+                        1L,
+                        6,
+                        "Order fulfilled"
+                )
+        );
+
+        verify(inventoryRepository).dispatchStock(1L, 6);
+        verify(inventoryMovementRepository, never()).save(any());
+    }
+
+    @Test
+    void dispatchStock_shouldRejectInvalidQuantities() {
+        // Act & Assert
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> inventoryService.dispatchStock(1L, null, "Test")
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> inventoryService.dispatchStock(1L, 0, "Test")
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> inventoryService.dispatchStock(1L, -3, "Test")
+        );
+
+        verifyNoInteractions(inventoryRepository);
+        verifyNoInteractions(inventoryMovementRepository);
+    }
+
+    @Test
+    void dispatchStock_shouldThrowExceptionWhenInventoryDoesNotExist() {
+        // Arrange
+        when(inventoryRepository.findById(1L))
+                .thenReturn(Optional.empty());
+
+        // Act & Assert
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> inventoryService.dispatchStock(
+                        1L,
+                        3,
+                        "Order fulfilled"
+                )
+        );
+
+        verify(inventoryRepository).findById(1L);
+
+        verify(inventoryRepository, never())
+                .dispatchStock(anyLong(), anyInt());
+
+        verifyNoInteractions(inventoryMovementRepository);
+    }
+
 }
