@@ -1,0 +1,673 @@
+package com.warehouse.order.service;
+
+import com.warehouse.common.exception.ResourceNotFoundException;
+import com.warehouse.inventory.entity.Inventory;
+import com.warehouse.inventory.entity.InventoryMovement;
+import com.warehouse.inventory.entity.InventoryMovementType;
+import com.warehouse.inventory.repository.InventoryMovementRepository;
+import com.warehouse.inventory.repository.InventoryRepository;
+import com.warehouse.order.dto.CreateOrderItemRequest;
+import com.warehouse.order.dto.CreateOrderRequest;
+import com.warehouse.order.entity.Order;
+import com.warehouse.order.entity.OrderItem;
+import com.warehouse.order.entity.OrderStatus;
+import com.warehouse.order.repository.OrderItemRepository;
+import com.warehouse.order.repository.OrderRepository;
+import com.warehouse.product.entity.Product;
+import com.warehouse.product.repository.ProductRepository;
+import com.warehouse.warehouse.entity.Warehouse;
+import com.warehouse.warehouse.repository.WarehouseRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@SpringBootTest
+@Testcontainers
+class OrderServiceIntegrationTest {
+
+    @Autowired
+    private OrderService orderService;
+
+    @Autowired
+    private OrderRepository orderRepository;
+
+    @Autowired
+    private OrderItemRepository orderItemRepository;
+
+    @Autowired
+    private InventoryRepository inventoryRepository;
+
+    @Autowired
+    private InventoryMovementRepository inventoryMovementRepository;
+
+    @Autowired
+    private ProductRepository productRepository;
+
+    @Autowired
+    private WarehouseRepository warehouseRepository;
+
+    @Container
+    static PostgreSQLContainer postgres =
+            new PostgreSQLContainer("postgres:17")
+                    .withDatabaseName("warehouse_test")
+                    .withUsername("test")
+                    .withPassword("test");
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+    }
+
+    @BeforeEach
+    void cleanUpDatabase() {
+        orderItemRepository.deleteAll();
+        orderRepository.deleteAll();
+        inventoryMovementRepository.deleteAll();
+        inventoryRepository.deleteAll();
+        productRepository.deleteAll();
+        warehouseRepository.deleteAll();
+    }
+
+    private Product saveProduct(String sku, String name, String price) {
+        return productRepository.saveAndFlush(new Product(
+                sku,
+                name,
+                "Integration test product",
+                new BigDecimal(price)
+        ));
+    }
+
+    private Warehouse saveWarehouse(String name, String location) {
+        return warehouseRepository.saveAndFlush(new Warehouse(name, location));
+    }
+
+    private Inventory saveInventory(
+            Product product,
+            Warehouse warehouse,
+            int onHand
+    ) {
+        return inventoryRepository.saveAndFlush(
+                new Inventory(product, warehouse, onHand)
+        );
+    }
+
+    private CreateOrderRequest request(
+            Long productId,
+            Long warehouseId,
+            int quantity
+    ) {
+        return new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(productId, warehouseId, quantity)
+        ));
+    }
+
+    private InventoryMovement movementOfType(
+            List<InventoryMovement> movements,
+            InventoryMovementType type
+    ) {
+        return movements.stream()
+                .filter(movement -> movement.getMovementType() == type)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @Test
+    void createOrder_shouldPersistOrderItemsReserveStockAndSaveMovement() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-1", "Laptop", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        CreateOrderRequest request = request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        );
+
+        // Act
+        Order order = orderService.createOrder(request);
+
+        // Assert
+        assertNotNull(order.getId());
+        assertEquals(OrderStatus.RESERVED, order.getStatus());
+        assertEquals(0, new BigDecimal("300.00")
+                .compareTo(order.getTotalAmount()));
+        assertEquals(1, order.getItems().size());
+
+        OrderItem item = order.getItems().getFirst();
+        assertNotNull(item.getId());
+        assertEquals(product.getId(), item.getProduct().getId());
+        assertEquals(warehouse.getId(), item.getWarehouse().getId());
+        assertEquals(3, item.getQuantity());
+        assertEquals(0, new BigDecimal("100.00")
+                .compareTo(item.getUnitPrice()));
+
+        Order persistedOrder = orderRepository.findById(order.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.RESERVED, persistedOrder.getStatus());
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, updatedInventory.getOnHand());
+        assertEquals(3, updatedInventory.getReserved());
+        assertEquals(7, updatedInventory.getAvailable());
+
+        List<InventoryMovement> movements = inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId());
+        assertEquals(1, movements.size());
+
+        InventoryMovement movement = movements.getFirst();
+        assertEquals(
+                InventoryMovementType.STOCK_RESERVED,
+                movement.getMovementType()
+        );
+        assertEquals(0, movement.getOnHandChange());
+        assertEquals(3, movement.getReservedChange());
+        assertEquals("Order reservation", movement.getReason());
+    }
+
+    @Test
+    void createOrder_shouldReserveStockForAllItemsAndCalculateTotal() {
+        // Arrange
+        Product productOne = saveProduct("ORD-SKU-2", "Mouse", "10.00");
+        Product productTwo = saveProduct("ORD-SKU-3", "Keyboard", "25.50");
+        Warehouse warehouseOne = saveWarehouse("Warehouse One", "Haifa");
+        Warehouse warehouseTwo = saveWarehouse("Warehouse Two", "Tel Aviv");
+
+        Inventory inventoryOne = saveInventory(productOne, warehouseOne, 10);
+        Inventory inventoryTwo = saveInventory(productTwo, warehouseTwo, 5);
+
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(
+                        productOne.getId(),
+                        warehouseOne.getId(),
+                        2
+                ),
+                new CreateOrderItemRequest(
+                        productTwo.getId(),
+                        warehouseTwo.getId(),
+                        3
+                )
+        ));
+
+        // Act
+        Order order = orderService.createOrder(request);
+
+        // Assert
+        assertEquals(OrderStatus.RESERVED, order.getStatus());
+        assertEquals(0, new BigDecimal("96.50")
+                .compareTo(order.getTotalAmount()));
+        assertEquals(2, order.getItems().size());
+
+        Inventory updatedOne = inventoryRepository
+                .findById(inventoryOne.getId())
+                .orElseThrow();
+        assertEquals(2, updatedOne.getReserved());
+        assertEquals(8, updatedOne.getAvailable());
+
+        Inventory updatedTwo = inventoryRepository
+                .findById(inventoryTwo.getId())
+                .orElseThrow();
+        assertEquals(3, updatedTwo.getReserved());
+        assertEquals(2, updatedTwo.getAvailable());
+
+        assertEquals(1, inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventoryOne.getId())
+                .size());
+        assertEquals(1, inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventoryTwo.getId())
+                .size());
+    }
+
+    @Test
+    void createOrder_shouldRejectDuplicateItemsWithoutReservingStock() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-4", "Monitor", "150.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 4", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(
+                        product.getId(),
+                        warehouse.getId(),
+                        1
+                ),
+                new CreateOrderItemRequest(
+                        product.getId(),
+                        warehouse.getId(),
+                        2
+                )
+        ));
+
+        // Act & Assert
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> orderService.createOrder(request)
+        );
+
+        assertEquals(0, orderRepository.count());
+        assertEquals(0, inventoryMovementRepository.count());
+
+        Inventory unchanged = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, unchanged.getOnHand());
+        assertEquals(0, unchanged.getReserved());
+    }
+
+    @Test
+    void createOrder_shouldRejectOrderWhenStockIsInsufficient() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-5", "Desk", "200.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 5", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 1);
+
+        CreateOrderRequest request = request(
+                product.getId(),
+                warehouse.getId(),
+                2
+        );
+
+        // Act & Assert
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> orderService.createOrder(request)
+        );
+
+        assertEquals(0, orderRepository.count());
+        assertEquals(0, inventoryMovementRepository.count());
+
+        Inventory unchanged = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(1, unchanged.getOnHand());
+        assertEquals(0, unchanged.getReserved());
+    }
+
+    @Test
+    void createOrder_shouldRollbackEarlierReservationsWhenLaterItemFails() {
+        // Arrange
+        Product availableProduct =
+                saveProduct("ORD-SKU-6", "Available Product", "10.00");
+        Product limitedProduct =
+                saveProduct("ORD-SKU-7", "Limited Product", "10.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 6", "Haifa");
+
+        Inventory availableInventory = saveInventory(
+                availableProduct,
+                warehouse,
+                5
+        );
+        Inventory limitedInventory = saveInventory(
+                limitedProduct,
+                warehouse,
+                1
+        );
+
+        // Items are processed in product ID order, so the first reservation
+        // succeeds and the second one fails.
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(
+                        availableProduct.getId(),
+                        warehouse.getId(),
+                        2
+                ),
+                new CreateOrderItemRequest(
+                        limitedProduct.getId(),
+                        warehouse.getId(),
+                        3
+                )
+        ));
+
+        // Act & Assert
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> orderService.createOrder(request)
+        );
+
+        assertEquals(0, orderRepository.count());
+        assertEquals(0, orderItemRepository.count());
+        assertEquals(0, inventoryMovementRepository.count());
+
+        Inventory unchangedAvailable = inventoryRepository
+                .findById(availableInventory.getId())
+                .orElseThrow();
+        assertEquals(5, unchangedAvailable.getOnHand());
+        assertEquals(0, unchangedAvailable.getReserved());
+
+        Inventory unchangedLimited = inventoryRepository
+                .findById(limitedInventory.getId())
+                .orElseThrow();
+        assertEquals(1, unchangedLimited.getOnHand());
+        assertEquals(0, unchangedLimited.getReserved());
+    }
+
+    @Test
+    void createOrder_shouldThrowExceptionWhenInventoryDoesNotExist() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-8", "Chair", "40.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 8", "Haifa");
+
+        CreateOrderRequest request = request(
+                product.getId(),
+                warehouse.getId(),
+                1
+        );
+
+        // Act & Assert
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> orderService.createOrder(request)
+        );
+
+        assertEquals(0, orderRepository.count());
+        assertEquals(0, inventoryMovementRepository.count());
+    }
+
+    @Test
+    void cancelOrder_shouldReleaseReservationAndSaveMovement() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-9", "Laptop", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 9", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order createdOrder = orderService.createOrder(request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        ));
+
+        // Act
+        Order cancelledOrder = orderService.cancelOrder(createdOrder.getId());
+
+        // Assert
+        assertEquals(OrderStatus.CANCELLED, cancelledOrder.getStatus());
+
+        Order persistedOrder = orderRepository.findById(createdOrder.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.CANCELLED, persistedOrder.getStatus());
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, updatedInventory.getOnHand());
+        assertEquals(0, updatedInventory.getReserved());
+        assertEquals(10, updatedInventory.getAvailable());
+
+        List<InventoryMovement> movements = inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId());
+        assertEquals(2, movements.size());
+
+        InventoryMovement releaseMovement = movementOfType(
+                movements,
+                InventoryMovementType.RESERVATION_RELEASED
+        );
+        assertEquals(0, releaseMovement.getOnHandChange());
+        assertEquals(-3, releaseMovement.getReservedChange());
+        assertEquals("Order cancellation", releaseMovement.getReason());
+    }
+
+    @Test
+    void cancelOrder_shouldRejectOrderThatIsAlreadyCancelled() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-10", "Laptop", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 10", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order createdOrder = orderService.createOrder(request(
+                product.getId(),
+                warehouse.getId(),
+                2
+        ));
+        orderService.cancelOrder(createdOrder.getId());
+
+        // Act & Assert
+        assertThrows(
+                IllegalStateException.class,
+                () -> orderService.cancelOrder(createdOrder.getId())
+        );
+
+        Order persistedOrder = orderRepository.findById(createdOrder.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.CANCELLED, persistedOrder.getStatus());
+
+        Inventory unchanged = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, unchanged.getOnHand());
+        assertEquals(0, unchanged.getReserved());
+        assertEquals(2, inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId())
+                .size());
+    }
+
+    @Test
+    void cancelOrder_shouldThrowExceptionWhenOrderDoesNotExist() {
+        // Act & Assert
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> orderService.cancelOrder(999999L)
+        );
+    }
+
+    @Test
+    void fulfillOrder_shouldDispatchStockAndSaveMovement() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-11", "Laptop", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 11", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order createdOrder = orderService.createOrder(request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        ));
+
+        // Act
+        Order fulfilledOrder = orderService.fulfillOrder(createdOrder.getId());
+
+        // Assert
+        assertEquals(OrderStatus.FULFILLED, fulfilledOrder.getStatus());
+
+        Order persistedOrder = orderRepository.findById(createdOrder.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.FULFILLED, persistedOrder.getStatus());
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(7, updatedInventory.getOnHand());
+        assertEquals(0, updatedInventory.getReserved());
+        assertEquals(7, updatedInventory.getAvailable());
+
+        List<InventoryMovement> movements = inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId());
+        assertEquals(2, movements.size());
+
+        InventoryMovement dispatchMovement = movementOfType(
+                movements,
+                InventoryMovementType.STOCK_DISPATCHED
+        );
+        assertEquals(-3, dispatchMovement.getOnHandChange());
+        assertEquals(-3, dispatchMovement.getReservedChange());
+        assertEquals("Order fulfillment", dispatchMovement.getReason());
+    }
+
+    @Test
+    void fulfillOrder_shouldRejectOrderThatIsAlreadyFulfilled() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-12", "Laptop", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 12", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order createdOrder = orderService.createOrder(request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        ));
+        orderService.fulfillOrder(createdOrder.getId());
+
+        // Act & Assert
+        assertThrows(
+                IllegalStateException.class,
+                () -> orderService.fulfillOrder(createdOrder.getId())
+        );
+
+        Order persistedOrder = orderRepository.findById(createdOrder.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.FULFILLED, persistedOrder.getStatus());
+
+        Inventory unchanged = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(7, unchanged.getOnHand());
+        assertEquals(0, unchanged.getReserved());
+        assertEquals(2, inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId())
+                .size());
+    }
+
+    @Test
+    void fulfillOrder_shouldThrowExceptionWhenOrderDoesNotExist() {
+        // Act & Assert
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> orderService.fulfillOrder(999999L)
+        );
+    }
+
+    @Test
+    void fulfillOrder_shouldRollbackStatusWhenStockCannotBeDispatched() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-13", "Laptop", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 13", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order createdOrder = orderService.createOrder(request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        ));
+
+        // Simulate stock reservation no longer covering the order quantity.
+        Inventory modifiedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        modifiedInventory.setReserved(1);
+        inventoryRepository.saveAndFlush(modifiedInventory);
+
+        // Act & Assert
+        assertThrows(
+                IllegalStateException.class,
+                () -> orderService.fulfillOrder(createdOrder.getId())
+        );
+
+        Order persistedOrder = orderRepository.findById(createdOrder.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.RESERVED, persistedOrder.getStatus());
+
+        Inventory unchanged = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, unchanged.getOnHand());
+        assertEquals(1, unchanged.getReserved());
+
+        List<InventoryMovement> movements = inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId());
+        assertEquals(1, movements.size());
+        assertEquals(
+                InventoryMovementType.STOCK_RESERVED,
+                movements.getFirst().getMovementType()
+        );
+    }
+
+    @Test
+    void createOrder_shouldPreventConcurrentOrdersFromOversellingStock()
+            throws Exception {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-14", "Limited Item", "50.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 14", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 1);
+
+        CreateOrderRequest request = request(
+                product.getId(),
+                warehouse.getId(),
+                1
+        );
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            // Act: submit two concurrent order attempts for the last unit
+            Future<Boolean> attemptA = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    orderService.createOrder(request);
+                    return true;
+                } catch (IllegalArgumentException exception) {
+                    return false;
+                }
+            });
+
+            Future<Boolean> attemptB = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    orderService.createOrder(request);
+                    return true;
+                } catch (IllegalArgumentException exception) {
+                    return false;
+                }
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            boolean resultA = attemptA.get(10, TimeUnit.SECONDS);
+            boolean resultB = attemptB.get(10, TimeUnit.SECONDS);
+
+            // Assert: exactly one order should succeed
+            assertNotEquals(resultA, resultB);
+            assertEquals(1, orderRepository.count());
+            assertEquals(1, orderItemRepository.count());
+            assertEquals(1, inventoryMovementRepository.count());
+
+            Inventory updatedInventory = inventoryRepository
+                    .findById(inventory.getId())
+                    .orElseThrow();
+            assertEquals(1, updatedInventory.getOnHand());
+            assertEquals(1, updatedInventory.getReserved());
+            assertEquals(0, updatedInventory.getAvailable());
+
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+}
