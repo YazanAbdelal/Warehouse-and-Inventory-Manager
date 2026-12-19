@@ -1,0 +1,25 @@
+### Create Order
+POST http://localhost:8080/orders
+Content-Type: application/json
+
+{
+  "items": [
+    {
+      "productId": 2,
+      "warehouseId": 1,
+      "quantity": 2
+    }
+  ]
+}
+
+### Cancel Order
+POST http://localhost:8080/orders/1/cancel
+
+### Get Inventory
+GET http://localhost:8080/api/warehouses/1/inventory
+
+### Get Record
+GET http://localhost:8080/api/inventory/1/movements
+
+### Fulfill Order
+POST http://localhost:8080/orders/{orderId}/fulfill
