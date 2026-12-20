@@ -1,0 +1,210 @@
+# Warehouse Management System
+
+A portfolio-quality warehouse and inventory management backend built with Java 21, Spring Boot 4, PostgreSQL, Flyway, and Testcontainers.
+
+The project focuses on transactional consistency: stock reservations and order fulfillment use atomic conditional SQL updates, all order items reserve together or roll back together, and every stock change is recorded in an inventory movement audit trail.
+
+## Features
+
+- **Products**
+  - Create, read, update, and delete products.
+  - Paginated listing with sorting and case-insensitive search by SKU or name.
+  - Unique SKU enforcement.
+- **Warehouses**
+  - Create, read, and patch warehouses.
+  - Paginated listing with sorting and search by name or location.
+- **Inventory**
+  - Create stock records per product/warehouse pair.
+  - Paginated inventory views by warehouse or product with scoped search.
+  - Atomic stock adjustments that cannot reduce on-hand stock below reserved stock.
+  - Paginated movement history with movement-type filtering.
+  - Audit trail for stock received, adjusted, reserved, released, and dispatched.
+- **Orders**
+  - Create orders and atomically reserve all requested stock.
+  - Cancel reserved orders and release reservations.
+  - Fulfill reserved orders and dispatch stock.
+  - Deterministic item processing order to reduce deadlock risk.
+  - Idempotent order creation with the `Idempotency-Key` header.
+  - Paginated order listing with sorting and status filtering.
+- **API documentation**
+  - OpenAPI spec at `/v3/api-docs`.
+  - Swagger UI at `/swagger-ui.html`.
+- **Operations**
+  - Flyway database migrations.
+  - Spring Boot Actuator health endpoint.
+  - Docker Compose for local PostgreSQL.
+  - GitHub Actions CI with PostgreSQL + Testcontainers integration tests.
+
+## Tech Stack
+
+- Java 21
+- Spring Boot 4.0.10
+- Spring Web MVC
+- Spring Data JPA / Hibernate
+- PostgreSQL 17
+- Flyway
+- springdoc-openapi / Swagger UI
+- JUnit 5, Mockito, Testcontainers
+- Maven Wrapper
+
+## Architecture
+
+The application is a modular monolith organized by feature:
+
+```text
+src/main/java/com/warehouse/
+├── common/       # shared DTOs, exceptions, OpenAPI config
+├── inventory/    # stock records, adjustments, movements
+├── order/        # orders, order items, reservation workflow
+├── product/      # product catalog
+└── warehouse/    # warehouse management
+```
+
+### Consistency model
+
+- Inventory updates use atomic conditional SQL statements to prevent overselling under concurrency.
+- Order creation processes items in deterministic `(productId, warehouseId)` order.
+- If any item fails to reserve, the transaction rolls back all earlier reservations and movements.
+- `POST /orders` optionally accepts an `Idempotency-Key`. Duplicate or concurrent retries with the same key return the existing order and reserve stock only once.
+- Inventory movements are written in the same transaction as the corresponding stock change.
+
+## Getting Started
+
+### Prerequisites
+
+- Java 21
+- Docker (for PostgreSQL and integration tests)
+
+### Start PostgreSQL
+
+```bash
+docker compose up -d
+```
+
+### Run the application
+
+```bash
+./mvnw spring-boot:run
+```
+
+The app starts on `http://localhost:8080` and Flyway applies all migrations automatically.
+
+Useful URLs:
+
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
+- Health check: `http://localhost:8080/actuator/health`
+
+### Stop PostgreSQL and remove data
+
+```bash
+docker compose down -v
+```
+
+## API Overview
+
+List endpoints return a shared page envelope:
+
+```json
+{
+  "content": [],
+  "page": 0,
+  "size": 20,
+  "totalElements": 0,
+  "totalPages": 0,
+  "first": true,
+  "last": true
+}
+```
+
+Common pagination parameters: `page`, `size`, and `sort` (for example `sort=createdAt,desc`).
+
+### Products
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/products` | Paginated list; optional `search` by SKU/name |
+| `GET` | `/api/products/{id}` | Get product |
+| `POST` | `/api/products` | Create product |
+| `PUT` | `/api/products/{id}` | Update product |
+| `DELETE` | `/api/products/{id}` | Delete product |
+
+### Warehouses
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/warehouses` | Paginated list; optional `search` by name/location |
+| `GET` | `/api/warehouses/{id}` | Get warehouse |
+| `POST` | `/api/warehouses` | Create warehouse |
+| `PATCH` | `/api/warehouses/{id}` | Partially update warehouse |
+
+### Inventory
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/warehouses/{warehouseId}/inventory` | Create stock record |
+| `GET` | `/api/warehouses/{warehouseId}/inventory` | Paginated warehouse inventory; optional `search` by product SKU/name |
+| `GET` | `/api/inventory/{productId}` | Paginated product inventory; optional `search` by warehouse name/location |
+| `POST` | `/api/inventory/adjustments` | Adjust on-hand stock and record movement |
+| `GET` | `/api/inventory/{inventoryId}/movements` | Paginated movements; optional `movementType` filter |
+
+### Orders
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/orders` | Create order and reserve stock; optional `Idempotency-Key` header |
+| `GET` | `/orders` | Paginated list; optional `status` filter |
+| `GET` | `/orders/{orderId}` | Get order with item details |
+| `POST` | `/orders/{orderId}/cancel` | Cancel reserved order and release stock |
+| `POST` | `/orders/{orderId}/fulfill` | Fulfill reserved order and dispatch stock |
+
+### Example: create an order
+
+```bash
+curl -X POST http://localhost:8080/orders \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: order-001' \
+  -d '{
+    "items": [
+      {
+        "productId": 1,
+        "warehouseId": 1,
+        "quantity": 2
+      }
+    ]
+  }'
+```
+
+## Database Migrations
+
+Flyway migrations live in `src/main/resources/db/migration`:
+
+- `V1` products
+- `V2` warehouses
+- `V3` inventory
+- `V4` inventory movements
+- `V5` orders
+- `V6` order items and item indexes
+- `V7` order idempotency and order listing indexes
+- `V8` inventory/movement listing and sorting indexes
+
+## Tests
+
+```bash
+./mvnw test
+```
+
+Test coverage includes:
+
+- Inventory service unit tests.
+- Order service unit tests.
+- PostgreSQL repository and concurrency tests using Testcontainers.
+- Order service integration tests, including concurrent oversell protection and concurrent idempotent order creation.
+- Catalog/inventory listing integration tests for pagination, search, and filtering.
+
+`WarehouseManagementSystemApplicationTests` expects the local PostgreSQL from `compose.yaml` to be running on port `5432`. The other integration tests start isolated PostgreSQL containers through Testcontainers.
+
+## Scope Notes
+
+- This is an internal warehouse/order processing API; authentication and user management are intentionally out of scope.
+- The API is pre-auth and has no customer or user ownership attributes.

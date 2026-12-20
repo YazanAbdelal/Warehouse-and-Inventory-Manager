@@ -7,6 +7,9 @@ import com.warehouse.order.entity.Order;
 import com.warehouse.order.entity.OrderStatus;
 import com.warehouse.order.mapper.OrderMapper;
 import com.warehouse.order.service.OrderService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/orders")
+@Tag(name = "Orders", description = "Order reservation, cancellation, and fulfillment")
 public class OrderController {
 
     private final OrderService orderService;
@@ -32,10 +36,12 @@ public class OrderController {
         this.orderService = orderService;
     }
 
+    @Operation(summary = "Create an order and reserve stock")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public OrderResponse createOrder(
             @Valid @RequestBody CreateOrderRequest request,
+            @Parameter(description = "Optional client-generated key used to make order creation idempotent")
             @RequestHeader(value = "Idempotency-Key", required = false)
             String idempotencyKey
     ) {
@@ -43,6 +49,7 @@ public class OrderController {
         return OrderMapper.toResponse(order);
     }
 
+    @Operation(summary = "List orders with pagination and optional status filter")
     @GetMapping
     public PageResponse<OrderResponse> getOrders(
             @RequestParam(required = false) OrderStatus status,
