@@ -1,8 +1,12 @@
 # Warehouse Management System
 
-A portfolio-quality warehouse and inventory management backend built with Java 21, Spring Boot 4, PostgreSQL, Flyway, and Testcontainers.
+[![CI](https://github.com/YazanAbdelal/Warehouse-and-Inventory-Manager/actions/workflows/ci.yml/badge.svg)](https://github.com/YazanAbdelal/Warehouse-and-Inventory-Manager/actions/workflows/ci.yml)
+
+A portfolio-quality warehouse and inventory management backend built with Java 21, Spring Boot 4, PostgreSQL, Flyway, Testcontainers, and Docker.
 
 The project focuses on transactional consistency: stock reservations and order fulfillment use atomic conditional SQL updates, all order items reserve together or roll back together, and every stock change is recorded in an inventory movement audit trail.
+
+**Documentation:** [Design decisions](docs/design-decisions.md) · [API examples](docs/api-examples.http)
 
 ## Features
 
@@ -63,6 +67,34 @@ src/main/java/com/warehouse/
 └── warehouse/    # warehouse management
 ```
 
+```mermaid
+flowchart LR
+    Client([HTTP client]) --> API[Spring Web MVC controllers]
+
+    subgraph app [Warehouse management modular monolith]
+        direction TB
+        Product[product module]
+        Warehouse[warehouse module]
+        Inventory[inventory module]
+        Order[order module]
+
+        API --> Product
+        API --> Warehouse
+        API --> Inventory
+        API --> Order
+        Order --> Inventory
+        Order --> Product
+        Order --> Warehouse
+        Inventory --> Product
+        Inventory --> Warehouse
+    end
+
+    Product --> DB[(PostgreSQL)]
+    Warehouse --> DB
+    Inventory --> DB
+    Order --> DB
+```
+
 ### Consistency model
 
 - Inventory updates use atomic conditional SQL statements to prevent overselling under concurrency.
@@ -71,6 +103,54 @@ src/main/java/com/warehouse/
 - Cancel and fulfill acquire a pessimistic row lock on the order, so concurrent terminal transitions on the same order are serialized and only one succeeds.
 - `POST /orders` optionally accepts an `Idempotency-Key`. Replaying the same key with the same payload returns the existing order and reserves stock only once. Reusing the same key with a different payload returns `409 Conflict`.
 - Inventory movements are written in the same transaction as the corresponding stock change.
+
+See [Design decisions](docs/design-decisions.md) for the rationale behind these choices.
+
+### Order lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> RESERVED: POST /orders
+    RESERVED --> CANCELLED: POST /orders/{id}/cancel
+    RESERVED --> FULFILLED: POST /orders/{id}/fulfill
+    CANCELLED --> [*]
+    FULFILLED --> [*]
+```
+
+Only `RESERVED` orders can be canceled or fulfilled. Cancellation releases the reservation; fulfillment dispatches the reserved stock.
+
+### Idempotent order creation flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Client
+    participant API as OrderController
+    participant Service as OrderService
+    participant DB as PostgreSQL
+
+    Client->>API: POST /orders + Idempotency-Key
+    API->>Service: createOrder(request, key)
+    Service->>DB: pg_advisory_xact_lock(hash(key))
+    Service->>DB: find order by idempotency_key
+    alt Key already exists
+        DB-->>Service: existing order
+        Service->>Service: compare request_hash
+        alt Same payload
+            Service-->>API: existing order
+            API-->>Client: 201 Created
+        else Different payload
+            Service-->>API: IdempotencyConflictException
+            API-->>Client: 409 Conflict
+        end
+    else New key
+        Service->>DB: reserve stock atomically
+        Service->>DB: save movements and order
+        DB-->>Service: commit
+        Service-->>API: new order
+        API-->>Client: 201 Created
+    end
+```
 
 ## Getting Started
 
@@ -125,6 +205,8 @@ docker compose down -v
 ```
 
 ## API Overview
+
+Ready-to-run requests for all endpoints, including error cases, are in [docs/api-examples.http](docs/api-examples.http).
 
 List endpoints return a shared page envelope:
 
@@ -243,6 +325,17 @@ Test coverage includes:
 - HTTP-level MockMvc tests for status codes, validation errors, idempotency headers, malformed JSON, invalid enum filters, invalid sort properties, and page-size limits.
 
 `WarehouseManagementSystemApplicationTests` expects the local PostgreSQL from `compose.yaml` to be running on port `5432`. The other integration tests start isolated PostgreSQL containers through Testcontainers.
+
+## What I'd Improve Next
+
+This project is intentionally scoped as a portfolio backend. If it evolved toward a production deployment, the next improvements would be:
+
+- **Authentication and authorization** — gateway-level or service-to-service auth, since user accounts remain out of scope for the current domain.
+- **Observability** — structured JSON logs, request correlation IDs, Micrometer/Prometheus metrics, and distributed tracing hooks.
+- **Reservation expiry** — scheduled cleanup of stale `RESERVED` orders with matching stock and movement releases.
+- **Reporting** — low-stock summaries, warehouse valuation, and operational dashboards.
+- **Load testing** — concurrency and throughput tests for order creation and inventory adjustments under realistic database sizes.
+- **Externalized secrets** — replace local Compose credentials with platform-managed secrets for non-local deployments.
 
 ## Scope Notes
 

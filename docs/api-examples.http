@@ -1,0 +1,229 @@
+# Warehouse Management System API Examples
+#
+# These examples assume the application is running on http://localhost:8080.
+# Create one warehouse, one product, and one inventory record before creating orders.
+
+### Create a warehouse
+POST http://localhost:8080/api/warehouses
+Content-Type: application/json
+
+{
+  "name": "Main Warehouse",
+  "location": "Haifa"
+}
+
+### Create a product
+POST http://localhost:8080/api/products
+Content-Type: application/json
+
+{
+  "sku": "LAPTOP-001",
+  "name": "Dell Laptop",
+  "description": "Business laptop",
+  "price": 3500.00
+}
+
+### Create inventory for the product in the warehouse
+POST http://localhost:8080/api/warehouses/1/inventory
+Content-Type: application/json
+
+{
+  "productId": 1,
+  "onHand": 10
+}
+
+### Products: paginated list with sorting
+GET http://localhost:8080/api/products?page=0&size=20&sort=createdAt,desc
+
+### Products: search by SKU or name
+GET http://localhost:8080/api/products?search=laptop&page=0&size=20
+
+### Products: get by ID
+GET http://localhost:8080/api/products/1
+
+### Products: update
+PUT http://localhost:8080/api/products/1
+Content-Type: application/json
+
+{
+  "sku": "LAPTOP-001",
+  "name": "Dell Laptop Pro",
+  "description": "Updated business laptop",
+  "price": 4200.00
+}
+
+### Products: delete
+DELETE http://localhost:8080/api/products/1
+
+### Products: error - missing product (404)
+GET http://localhost:8080/api/products/999
+
+### Products: error - validation failure (400)
+POST http://localhost:8080/api/products
+Content-Type: application/json
+
+{
+  "sku": "",
+  "name": "",
+  "description": "Invalid product",
+  "price": -1
+}
+
+### Products: error - invalid sort property (400)
+GET http://localhost:8080/api/products?sort=doesNotExist,desc
+
+### Products: error - oversized page is capped at 100
+GET http://localhost:8080/api/products?page=0&size=1000
+
+### Warehouses: paginated list with search
+GET http://localhost:8080/api/warehouses?search=main&page=0&size=20&sort=name,asc
+
+### Warehouses: get by ID
+GET http://localhost:8080/api/warehouses/1
+
+### Warehouses: partial update
+PATCH http://localhost:8080/api/warehouses/1
+Content-Type: application/json
+
+{
+  "location": "Tel Aviv"
+}
+
+### Warehouses: error - missing warehouse (404)
+GET http://localhost:8080/api/warehouses/999
+
+### Inventory: list by warehouse with product search
+GET http://localhost:8080/api/warehouses/1/inventory?search=laptop&page=0&size=20
+
+### Inventory: list by product with warehouse search
+GET http://localhost:8080/api/inventory/1?search=main&page=0&size=20
+
+### Inventory: increase on-hand stock
+POST http://localhost:8080/api/inventory/adjustments
+Content-Type: application/json
+
+{
+  "productId": 1,
+  "warehouseId": 1,
+  "quantityChange": 5,
+  "reason": "Stock received"
+}
+
+### Inventory: decrease on-hand stock
+POST http://localhost:8080/api/inventory/adjustments
+Content-Type: application/json
+
+{
+  "productId": 1,
+  "warehouseId": 1,
+  "quantityChange": -2,
+  "reason": "Damaged stock"
+}
+
+### Inventory: error - adjustment below reserved stock (400)
+POST http://localhost:8080/api/inventory/adjustments
+Content-Type: application/json
+
+{
+  "productId": 1,
+  "warehouseId": 1,
+  "quantityChange": -100,
+  "reason": "Invalid adjustment"
+}
+
+### Movements: paginated history for an inventory record
+GET http://localhost:8080/api/inventory/1/movements?page=0&size=20&sort=createdAt,desc
+
+### Movements: filter by movement type
+GET http://localhost:8080/api/inventory/1/movements?movementType=STOCK_RESERVED&page=0&size=20
+
+### Movements: error - invalid movement type (400)
+GET http://localhost:8080/api/inventory/1/movements?movementType=UNKNOWN
+
+### Orders: create and reserve stock with an idempotency key
+POST http://localhost:8080/orders
+Content-Type: application/json
+Idempotency-Key: order-001
+
+{
+  "items": [
+    {
+      "productId": 1,
+      "warehouseId": 1,
+      "quantity": 2
+    }
+  ]
+}
+
+### Orders: replay the same idempotency key and payload (returns the same order)
+POST http://localhost:8080/orders
+Content-Type: application/json
+Idempotency-Key: order-001
+
+{
+  "items": [
+    {
+      "productId": 1,
+      "warehouseId": 1,
+      "quantity": 2
+    }
+  ]
+}
+
+### Orders: reuse the same idempotency key with a different payload (409 Conflict)
+POST http://localhost:8080/orders
+Content-Type: application/json
+Idempotency-Key: order-001
+
+{
+  "items": [
+    {
+      "productId": 1,
+      "warehouseId": 1,
+      "quantity": 3
+    }
+  ]
+}
+
+### Orders: list with pagination and sorting
+GET http://localhost:8080/orders?page=0&size=20&sort=createdAt,desc
+
+### Orders: filter by status
+GET http://localhost:8080/orders?status=RESERVED&page=0&size=20
+
+### Orders: invalid status filter (400)
+GET http://localhost:8080/orders?status=SHIPPED
+
+### Orders: get by ID
+GET http://localhost:8080/orders/1
+
+### Orders: cancel a reserved order and release stock
+POST http://localhost:8080/orders/1/cancel
+
+### Orders: fulfill a reserved order and dispatch stock
+POST http://localhost:8080/orders/1/fulfill
+
+### Orders: malformed JSON (400)
+POST http://localhost:8080/orders
+Content-Type: application/json
+
+{not-json
+
+### Orders: idempotency key too long (400)
+POST http://localhost:8080/orders
+Content-Type: application/json
+Idempotency-Key: kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+
+{
+  "items": [
+    {
+      "productId": 1,
+      "warehouseId": 1,
+      "quantity": 1
+    }
+  ]
+}
+
+### Actuator: health and application info
+GET http://localhost:8080/actuator/health
+GET http://localhost:8080/actuator/info
