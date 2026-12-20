@@ -211,6 +211,15 @@ public class OrderService {
                 );
     }
 
+    private Order getOrderForUpdate(Long orderId) {
+        return orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Order not found with id: " + orderId
+                        )
+                );
+    }
+
     @Transactional(readOnly = true)
     public PageResponse<OrderResponse> getOrders(
             OrderStatus status,
@@ -230,12 +239,18 @@ public class OrderService {
 
     @Transactional
     public Order cancelOrder(Long orderId) {
-        Order order = getOrder(orderId);
+        Order order = getOrderForUpdate(orderId);
 
         // Only RESERVED orders can be canceled
         order.cancel();
 
-        for (OrderItem item : order.getItems()) {
+        List<OrderItem> items = order.getItems().stream()
+                .sorted(Comparator.comparing(
+                        (OrderItem item) -> item.getProduct().getId()
+                ).thenComparing(item -> item.getWarehouse().getId()))
+                .toList();
+
+        for (OrderItem item : items) {
             Inventory inventory = inventoryRepository
                     .findByProductIdAndWarehouseId(
                             item.getProduct().getId(),
@@ -281,7 +296,7 @@ public class OrderService {
 
     @Transactional
     public Order fulfillOrder(Long orderId) {
-        Order order = getOrder(orderId);
+        Order order = getOrderForUpdate(orderId);
 
         // Only RESERVED orders can be fulfilled
         order.fulfill();

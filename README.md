@@ -65,6 +65,7 @@ src/main/java/com/warehouse/
 - Inventory updates use atomic conditional SQL statements to prevent overselling under concurrency.
 - Order creation processes items in deterministic `(productId, warehouseId)` order.
 - If any item fails to reserve, the transaction rolls back all earlier reservations and movements.
+- Cancel and fulfill acquire a pessimistic row lock on the order, so concurrent terminal transitions on the same order are serialized and only one succeeds.
 - `POST /orders` optionally accepts an `Idempotency-Key`. Duplicate or concurrent retries with the same key return the existing order and reserve stock only once.
 - Inventory movements are written in the same transaction as the corresponding stock change.
 
@@ -199,7 +200,7 @@ Test coverage includes:
 - Inventory service unit tests.
 - Order service unit tests.
 - PostgreSQL repository and concurrency tests using Testcontainers.
-- Order service integration tests, including concurrent oversell protection and concurrent idempotent order creation.
+- Order service integration tests, including concurrent oversell protection, concurrent idempotent order creation, and concurrent cancel/fulfill transition locking.
 - Catalog/inventory listing integration tests for pagination, search, and filtering.
 
 `WarehouseManagementSystemApplicationTests` expects the local PostgreSQL from `compose.yaml` to be running on port `5432`. The other integration tests start isolated PostgreSQL containers through Testcontainers.

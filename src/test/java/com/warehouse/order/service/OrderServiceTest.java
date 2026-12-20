@@ -388,7 +388,7 @@ class OrderServiceTest {
         Inventory inventory = inventory(1L, product, warehouse, 15, 8);
         Inventory updatedInventory = inventory(1L, product, warehouse, 15, 5);
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
@@ -424,7 +424,7 @@ class OrderServiceTest {
     @Test
     void cancelOrder_shouldThrowExceptionWhenOrderDoesNotExist() {
         // Arrange
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.empty());
 
         // Act & Assert
@@ -454,7 +454,7 @@ class OrderServiceTest {
         );
         order.cancel();
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
 
         // Act & Assert
@@ -484,7 +484,7 @@ class OrderServiceTest {
         );
         order.fulfill();
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
 
         // Act & Assert
@@ -513,7 +513,7 @@ class OrderServiceTest {
                 new BigDecimal("25.00")
         );
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.empty());
@@ -544,7 +544,7 @@ class OrderServiceTest {
         );
         Inventory inventory = inventory(1L, product, warehouse, 15, 8);
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory));
@@ -579,7 +579,7 @@ class OrderServiceTest {
         Inventory inventory = inventory(1L, product, warehouse, 15, 3);
         Inventory updatedInventory = inventory(1L, product, warehouse, 12, 0);
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
@@ -648,7 +648,7 @@ class OrderServiceTest {
         Inventory inventoryC = inventory(103L, productTwenty, warehouseTwo, 10, 1);
         Inventory updatedC = inventory(103L, productTwenty, warehouseTwo, 9, 0);
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 1L))
                 .thenReturn(Optional.of(inventoryA), Optional.of(updatedA));
@@ -677,7 +677,7 @@ class OrderServiceTest {
     @Test
     void fulfillOrder_shouldThrowExceptionWhenOrderDoesNotExist() {
         // Arrange
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.empty());
 
         // Act & Assert
@@ -707,7 +707,7 @@ class OrderServiceTest {
         );
         order.cancel();
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
 
         // Act & Assert
@@ -736,7 +736,7 @@ class OrderServiceTest {
                 new BigDecimal("25.00")
         );
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.empty());
@@ -767,7 +767,7 @@ class OrderServiceTest {
         );
         Inventory inventory = inventory(1L, product, warehouse, 15, 3);
 
-        when(orderRepository.findWithItemsById(100L))
+        when(orderRepository.findByIdForUpdate(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory));

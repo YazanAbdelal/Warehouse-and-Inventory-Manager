@@ -32,6 +32,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -821,5 +822,217 @@ class OrderServiceIntegrationTest {
                 ResourceNotFoundException.class,
                 () -> orderService.getOrderById(secondOrder.getId() + 1000L)
         );
+    }
+
+    private List<String> runConcurrently(
+            Callable<String> firstAction,
+            Callable<String> secondAction
+    ) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            Future<String> first = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    return firstAction.call();
+                } catch (IllegalStateException exception) {
+                    return "REJECTED";
+                }
+            });
+
+            Future<String> second = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    return secondAction.call();
+                } catch (IllegalStateException exception) {
+                    return "REJECTED";
+                }
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            return List.of(
+                    first.get(10, TimeUnit.SECONDS),
+                    second.get(10, TimeUnit.SECONDS)
+            );
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void cancelOrder_shouldAllowOnlyOneConcurrentCancellation()
+            throws Exception {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-18", "Concurrent Cancel Item", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 18", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order order = orderService.createOrder(
+                request(product.getId(), warehouse.getId(), 3)
+        );
+
+        // Act
+        List<String> outcomes = runConcurrently(
+                () -> orderService.cancelOrder(order.getId())
+                        .getStatus().name(),
+                () -> orderService.cancelOrder(order.getId())
+                        .getStatus().name()
+        );
+
+        // Assert
+        assertEquals(1, outcomes.stream().filter("CANCELLED"::equals).count());
+        assertEquals(1, outcomes.stream().filter("REJECTED"::equals).count());
+
+        Order persistedOrder = orderRepository.findById(order.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.CANCELLED, persistedOrder.getStatus());
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, updatedInventory.getOnHand());
+        assertEquals(0, updatedInventory.getReserved());
+        assertEquals(10, updatedInventory.getAvailable());
+
+        List<InventoryMovement> movements = inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId());
+        assertEquals(2, movements.size());
+        assertEquals(1, movements.stream().filter(
+                movement -> movement.getMovementType()
+                        == InventoryMovementType.RESERVATION_RELEASED
+        ).count());
+        assertEquals(
+                -3,
+                movementOfType(
+                        movements,
+                        InventoryMovementType.RESERVATION_RELEASED
+                ).getReservedChange()
+        );
+    }
+
+    @Test
+    void fulfillOrder_shouldAllowOnlyOneConcurrentFulfillment()
+            throws Exception {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-19", "Concurrent Fulfill Item", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 19", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order order = orderService.createOrder(
+                request(product.getId(), warehouse.getId(), 3)
+        );
+
+        // Act
+        List<String> outcomes = runConcurrently(
+                () -> orderService.fulfillOrder(order.getId())
+                        .getStatus().name(),
+                () -> orderService.fulfillOrder(order.getId())
+                        .getStatus().name()
+        );
+
+        // Assert
+        assertEquals(1, outcomes.stream().filter("FULFILLED"::equals).count());
+        assertEquals(1, outcomes.stream().filter("REJECTED"::equals).count());
+
+        Order persistedOrder = orderRepository.findById(order.getId())
+                .orElseThrow();
+        assertEquals(OrderStatus.FULFILLED, persistedOrder.getStatus());
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(7, updatedInventory.getOnHand());
+        assertEquals(0, updatedInventory.getReserved());
+        assertEquals(7, updatedInventory.getAvailable());
+
+        List<InventoryMovement> movements = inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId());
+        assertEquals(2, movements.size());
+        assertEquals(1, movements.stream().filter(
+                movement -> movement.getMovementType()
+                        == InventoryMovementType.STOCK_DISPATCHED
+        ).count());
+        InventoryMovement dispatchMovement = movementOfType(
+                movements,
+                InventoryMovementType.STOCK_DISPATCHED
+        );
+        assertEquals(-3, dispatchMovement.getOnHandChange());
+        assertEquals(-3, dispatchMovement.getReservedChange());
+    }
+
+    @Test
+    void cancelAndFulfillConcurrently_shouldApplyOnlyOneTerminalTransition()
+            throws Exception {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-20", "Concurrent Transition Item", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 20", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        Order order = orderService.createOrder(
+                request(product.getId(), warehouse.getId(), 3)
+        );
+
+        // Act
+        List<String> outcomes = runConcurrently(
+                () -> orderService.cancelOrder(order.getId())
+                        .getStatus().name(),
+                () -> orderService.fulfillOrder(order.getId())
+                        .getStatus().name()
+        );
+
+        // Assert
+        assertEquals(1, outcomes.stream().filter(
+                outcome -> outcome.equals("CANCELLED")
+                        || outcome.equals("FULFILLED")
+        ).count());
+        assertEquals(1, outcomes.stream().filter("REJECTED"::equals).count());
+
+        Order persistedOrder = orderRepository.findById(order.getId())
+                .orElseThrow();
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        List<InventoryMovement> movements = inventoryMovementRepository
+                .findAllByInventoryIdOrderByCreatedAtDesc(inventory.getId());
+
+        assertEquals(2, movements.size());
+        assertEquals(1, movements.stream().filter(
+                movement -> movement.getMovementType()
+                        == InventoryMovementType.STOCK_RESERVED
+        ).count());
+
+        if (persistedOrder.getStatus() == OrderStatus.CANCELLED) {
+            assertEquals(10, updatedInventory.getOnHand());
+            assertEquals(0, updatedInventory.getReserved());
+            assertEquals(10, updatedInventory.getAvailable());
+            assertEquals(1, movements.stream().filter(
+                    movement -> movement.getMovementType()
+                            == InventoryMovementType.RESERVATION_RELEASED
+            ).count());
+            assertEquals(0, movements.stream().filter(
+                    movement -> movement.getMovementType()
+                            == InventoryMovementType.STOCK_DISPATCHED
+            ).count());
+        } else {
+            assertEquals(OrderStatus.FULFILLED, persistedOrder.getStatus());
+            assertEquals(7, updatedInventory.getOnHand());
+            assertEquals(0, updatedInventory.getReserved());
+            assertEquals(7, updatedInventory.getAvailable());
+            assertEquals(1, movements.stream().filter(
+                    movement -> movement.getMovementType()
+                            == InventoryMovementType.STOCK_DISPATCHED
+            ).count());
+            assertEquals(0, movements.stream().filter(
+                    movement -> movement.getMovementType()
+                            == InventoryMovementType.RESERVATION_RELEASED
+            ).count());
+        }
     }
 }
