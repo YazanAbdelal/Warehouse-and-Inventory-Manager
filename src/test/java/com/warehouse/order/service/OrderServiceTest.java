@@ -1,5 +1,6 @@
 package com.warehouse.order.service;
 
+import com.warehouse.common.dto.PageResponse;
 import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.inventory.entity.Inventory;
 import com.warehouse.inventory.entity.InventoryMovement;
@@ -8,6 +9,7 @@ import com.warehouse.inventory.repository.InventoryMovementRepository;
 import com.warehouse.inventory.repository.InventoryRepository;
 import com.warehouse.order.dto.CreateOrderItemRequest;
 import com.warehouse.order.dto.CreateOrderRequest;
+import com.warehouse.order.dto.OrderResponse;
 import com.warehouse.order.entity.Order;
 import com.warehouse.order.entity.OrderItem;
 import com.warehouse.order.entity.OrderStatus;
@@ -23,6 +25,8 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -384,7 +388,7 @@ class OrderServiceTest {
         Inventory inventory = inventory(1L, product, warehouse, 15, 8);
         Inventory updatedInventory = inventory(1L, product, warehouse, 15, 5);
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
@@ -420,7 +424,7 @@ class OrderServiceTest {
     @Test
     void cancelOrder_shouldThrowExceptionWhenOrderDoesNotExist() {
         // Arrange
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.empty());
 
         // Act & Assert
@@ -450,7 +454,7 @@ class OrderServiceTest {
         );
         order.cancel();
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
 
         // Act & Assert
@@ -480,7 +484,7 @@ class OrderServiceTest {
         );
         order.fulfill();
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
 
         // Act & Assert
@@ -509,7 +513,7 @@ class OrderServiceTest {
                 new BigDecimal("25.00")
         );
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.empty());
@@ -540,7 +544,7 @@ class OrderServiceTest {
         );
         Inventory inventory = inventory(1L, product, warehouse, 15, 8);
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory));
@@ -575,7 +579,7 @@ class OrderServiceTest {
         Inventory inventory = inventory(1L, product, warehouse, 15, 3);
         Inventory updatedInventory = inventory(1L, product, warehouse, 12, 0);
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
@@ -644,7 +648,7 @@ class OrderServiceTest {
         Inventory inventoryC = inventory(103L, productTwenty, warehouseTwo, 10, 1);
         Inventory updatedC = inventory(103L, productTwenty, warehouseTwo, 9, 0);
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 1L))
                 .thenReturn(Optional.of(inventoryA), Optional.of(updatedA));
@@ -673,7 +677,7 @@ class OrderServiceTest {
     @Test
     void fulfillOrder_shouldThrowExceptionWhenOrderDoesNotExist() {
         // Arrange
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.empty());
 
         // Act & Assert
@@ -703,7 +707,7 @@ class OrderServiceTest {
         );
         order.cancel();
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
 
         // Act & Assert
@@ -732,7 +736,7 @@ class OrderServiceTest {
                 new BigDecimal("25.00")
         );
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.empty());
@@ -763,7 +767,7 @@ class OrderServiceTest {
         );
         Inventory inventory = inventory(1L, product, warehouse, 15, 3);
 
-        when(orderRepository.findById(100L))
+        when(orderRepository.findWithItemsById(100L))
                 .thenReturn(Optional.of(order));
         when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
                 .thenReturn(Optional.of(inventory));
@@ -780,6 +784,188 @@ class OrderServiceTest {
         verify(inventoryRepository).dispatchStock(1L, 3);
         verifyNoInteractions(inventoryMovementRepository);
         verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void createOrder_withIdempotencyKey_shouldReturnExistingOrderWithoutReservingStockAgain() {
+        // Arrange
+        Product product = product(10L, new BigDecimal("25.00"));
+        Warehouse warehouse = warehouse(20L);
+        Order existingOrder = reservedOrder(
+                100L,
+                product,
+                warehouse,
+                3,
+                new BigDecimal("25.00")
+        );
+        existingOrder.setIdempotencyKey("order-001");
+
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(10L, 20L, 3)
+        ));
+
+        when(orderRepository.acquireIdempotencyLock("order-001"))
+                .thenReturn(1);
+        when(orderRepository.findWithItemsByIdempotencyKey("order-001"))
+                .thenReturn(Optional.of(existingOrder));
+
+        // Act
+        Order result = orderService.createOrder(request, "  order-001  ");
+
+        // Assert
+        assertSame(existingOrder, result);
+        verify(orderRepository).acquireIdempotencyLock("order-001");
+        verify(orderRepository).findWithItemsByIdempotencyKey("order-001");
+        verifyNoInteractions(
+                inventoryRepository,
+                inventoryMovementRepository,
+                productRepository,
+                warehouseRepository
+        );
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void createOrder_withNewIdempotencyKey_shouldPersistNormalizedKey() {
+        // Arrange
+        Product product = product(10L, new BigDecimal("25.00"));
+        Warehouse warehouse = warehouse(20L);
+        Inventory inventory = inventory(1L, product, warehouse, 15, 5);
+        Inventory updatedInventory = inventory(1L, product, warehouse, 15, 8);
+
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(10L, 20L, 3)
+        ));
+
+        when(orderRepository.acquireIdempotencyLock("order-002"))
+                .thenReturn(1);
+        when(orderRepository.findWithItemsByIdempotencyKey("order-002"))
+                .thenReturn(Optional.empty());
+        when(productRepository.findById(10L))
+                .thenReturn(Optional.of(product));
+        when(warehouseRepository.findById(20L))
+                .thenReturn(Optional.of(warehouse));
+        when(inventoryRepository.findByProductIdAndWarehouseId(10L, 20L))
+                .thenReturn(Optional.of(inventory), Optional.of(updatedInventory));
+        when(inventoryRepository.reserveStock(1L, 3))
+                .thenReturn(1);
+        when(orderRepository.save(any(Order.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        // Act
+        Order result = orderService.createOrder(request, "  order-002  ");
+
+        // Assert
+        assertEquals("order-002", result.getIdempotencyKey());
+        verify(orderRepository).acquireIdempotencyLock("order-002");
+        verify(inventoryRepository).reserveStock(1L, 3);
+    }
+
+    @Test
+    void createOrder_shouldRejectIdempotencyKeyLongerThan255Characters() {
+        // Arrange
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(10L, 20L, 1)
+        ));
+        String tooLongKey = "k".repeat(256);
+
+        // Act & Assert
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> orderService.createOrder(request, tooLongKey)
+        );
+
+        assertTrue(exception.getMessage().contains("255"));
+        verifyNoInteractions(
+                orderRepository,
+                inventoryRepository,
+                inventoryMovementRepository,
+                productRepository,
+                warehouseRepository
+        );
+    }
+
+    @Test
+    void getOrderById_shouldReturnMappedOrder() {
+        // Arrange
+        Product product = product(10L, new BigDecimal("25.00"));
+        Warehouse warehouse = warehouse(20L);
+        Order order = reservedOrder(
+                100L,
+                product,
+                warehouse,
+                3,
+                new BigDecimal("25.00")
+        );
+
+        when(orderRepository.findWithItemsById(100L))
+                .thenReturn(Optional.of(order));
+
+        // Act
+        OrderResponse response = orderService.getOrderById(100L);
+
+        // Assert
+        assertEquals(100L, response.id());
+        assertEquals(OrderStatus.RESERVED, response.status());
+        assertEquals(new BigDecimal("75.00"), response.totalAmount());
+        assertEquals(1, response.items().size());
+        assertEquals(10L, response.items().getFirst().productId());
+        assertEquals("Product 10", response.items().getFirst().productName());
+        assertEquals(20L, response.items().getFirst().warehouseId());
+        assertEquals("Warehouse 20", response.items().getFirst().warehouseName());
+        assertEquals(3, response.items().getFirst().quantity());
+        assertEquals(new BigDecimal("25.00"), response.items().getFirst().unitPrice());
+        assertEquals(new BigDecimal("75.00"), response.items().getFirst().subtotal());
+    }
+
+    @Test
+    void getOrderById_shouldThrowWhenOrderDoesNotExist() {
+        // Arrange
+        when(orderRepository.findWithItemsById(999L))
+                .thenReturn(Optional.empty());
+
+        // Act & Assert
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> orderService.getOrderById(999L)
+        );
+    }
+
+    @Test
+    void getOrders_shouldReturnPageResponseAndPassFilterToRepository() {
+        // Arrange
+        Product product = product(10L, new BigDecimal("25.00"));
+        Warehouse warehouse = warehouse(20L);
+        Order order = reservedOrder(
+                100L,
+                product,
+                warehouse,
+                2,
+                new BigDecimal("25.00")
+        );
+        PageRequest pageable = PageRequest.of(0, 20);
+
+        when(orderRepository.findAllByStatus(OrderStatus.RESERVED, pageable))
+                .thenReturn(new PageImpl<>(List.of(order), pageable, 1));
+
+        // Act
+        PageResponse<OrderResponse> response = orderService.getOrders(
+                OrderStatus.RESERVED,
+                pageable
+        );
+
+        // Assert
+        assertEquals(1, response.content().size());
+        assertEquals(100L, response.content().getFirst().id());
+        assertEquals(0, response.page());
+        assertEquals(20, response.size());
+        assertEquals(1, response.totalElements());
+        assertEquals(1, response.totalPages());
+        assertTrue(response.first());
+        assertTrue(response.last());
+        verify(orderRepository)
+                .findAllByStatus(OrderStatus.RESERVED, pageable);
+        verify(orderRepository, never()).findAll(pageable);
     }
 
 }

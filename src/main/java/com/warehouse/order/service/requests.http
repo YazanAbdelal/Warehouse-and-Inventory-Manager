@@ -1,6 +1,7 @@
 ### Create Order
 POST http://localhost:8080/orders
 Content-Type: application/json
+Idempotency-Key: order-001
 
 {
   "items": [
@@ -12,14 +13,17 @@ Content-Type: application/json
   ]
 }
 
+### List Orders (paginated, optional status filter)
+GET http://localhost:8080/orders?page=0&size=20&sort=createdAt,desc
+
+### Filter Orders by Status
+GET http://localhost:8080/orders?status=RESERVED&page=0&size=20
+
+### Get Order
+GET http://localhost:8080/orders/1
+
 ### Cancel Order
 POST http://localhost:8080/orders/1/cancel
 
-### Get Inventory
-GET http://localhost:8080/api/warehouses/1/inventory
-
-### Get Record
-GET http://localhost:8080/api/inventory/1/movements
-
 ### Fulfill Order
-POST http://localhost:8080/orders/{orderId}/fulfill
+POST http://localhost:8080/orders/1/fulfill

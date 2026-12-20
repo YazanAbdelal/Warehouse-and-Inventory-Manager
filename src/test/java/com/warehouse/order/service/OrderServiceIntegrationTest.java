@@ -1,5 +1,6 @@
 package com.warehouse.order.service;
 
+import com.warehouse.common.dto.PageResponse;
 import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.inventory.entity.Inventory;
 import com.warehouse.inventory.entity.InventoryMovement;
@@ -8,6 +9,7 @@ import com.warehouse.inventory.repository.InventoryMovementRepository;
 import com.warehouse.inventory.repository.InventoryRepository;
 import com.warehouse.order.dto.CreateOrderItemRequest;
 import com.warehouse.order.dto.CreateOrderRequest;
+import com.warehouse.order.dto.OrderResponse;
 import com.warehouse.order.entity.Order;
 import com.warehouse.order.entity.OrderItem;
 import com.warehouse.order.entity.OrderStatus;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -669,5 +672,154 @@ class OrderServiceIntegrationTest {
             start.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void createOrder_shouldReturnExistingOrderForSameIdempotencyKey() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-15", "Idempotent Laptop", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 15", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        CreateOrderRequest request = request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        );
+
+        // Act
+        Order firstOrder = orderService.createOrder(request, "order-idem-1");
+        Order repeatedOrder = orderService.createOrder(request, "order-idem-1");
+
+        // Assert
+        assertEquals(firstOrder.getId(), repeatedOrder.getId());
+        assertEquals("order-idem-1", repeatedOrder.getIdempotencyKey());
+        assertEquals(1, orderRepository.count());
+        assertEquals(1, orderItemRepository.count());
+        assertEquals(1, inventoryMovementRepository.count());
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, updatedInventory.getOnHand());
+        assertEquals(3, updatedInventory.getReserved());
+        assertEquals(7, updatedInventory.getAvailable());
+    }
+
+    @Test
+    void createOrder_shouldHandleConcurrentRequestsWithSameIdempotencyKey()
+            throws Exception {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-16", "Concurrent Idempotent Item", "50.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 16", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        CreateOrderRequest request = request(
+                product.getId(),
+                warehouse.getId(),
+                2
+        );
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try {
+            // Act: submit two concurrent requests with the same idempotency key
+            Future<Order> attemptA = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return orderService.createOrder(request, "order-idem-concurrent");
+            });
+
+            Future<Order> attemptB = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return orderService.createOrder(request, "order-idem-concurrent");
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            Order orderA = attemptA.get(10, TimeUnit.SECONDS);
+            Order orderB = attemptB.get(10, TimeUnit.SECONDS);
+
+            // Assert: both callers receive the same order and stock is reserved once
+            assertEquals(orderA.getId(), orderB.getId());
+            assertEquals(1, orderRepository.count());
+            assertEquals(1, orderItemRepository.count());
+            assertEquals(1, inventoryMovementRepository.count());
+
+            Inventory updatedInventory = inventoryRepository
+                    .findById(inventory.getId())
+                    .orElseThrow();
+            assertEquals(10, updatedInventory.getOnHand());
+            assertEquals(2, updatedInventory.getReserved());
+            assertEquals(8, updatedInventory.getAvailable());
+
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void getOrdersAndGetOrderById_shouldReturnReadModelsWithFilteringAndPagination() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-17", "Read Model Item", "10.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 17", "Haifa");
+        saveInventory(product, warehouse, 10);
+
+        Order firstOrder = orderService.createOrder(
+                request(product.getId(), warehouse.getId(), 1),
+                "order-read-1"
+        );
+        Order secondOrder = orderService.createOrder(
+                request(product.getId(), warehouse.getId(), 2),
+                "order-read-2"
+        );
+        Order thirdOrder = orderService.createOrder(
+                request(product.getId(), warehouse.getId(), 3),
+                "order-read-3"
+        );
+        orderService.cancelOrder(secondOrder.getId());
+
+        // Act
+        PageResponse<OrderResponse> reservedPage = orderService.getOrders(
+                OrderStatus.RESERVED,
+                PageRequest.of(0, 1)
+        );
+        PageResponse<OrderResponse> allOrders = orderService.getOrders(
+                null,
+                PageRequest.of(0, 10)
+        );
+        OrderResponse orderResponse = orderService.getOrderById(firstOrder.getId());
+
+        // Assert
+        assertEquals(2, reservedPage.totalElements());
+        assertEquals(2, reservedPage.totalPages());
+        assertEquals(1, reservedPage.content().size());
+        assertEquals(OrderStatus.RESERVED, reservedPage.content().getFirst().status());
+        assertEquals(3, allOrders.totalElements());
+        assertEquals(3, allOrders.content().size());
+        assertTrue(allOrders.content().stream().anyMatch(
+                response -> response.id().equals(thirdOrder.getId())
+        ));
+
+        assertEquals(firstOrder.getId(), orderResponse.id());
+        assertEquals(OrderStatus.RESERVED, orderResponse.status());
+        assertEquals(new BigDecimal("10.00"), orderResponse.totalAmount());
+        assertEquals(1, orderResponse.items().size());
+        assertEquals(product.getId(), orderResponse.items().getFirst().productId());
+        assertEquals("Read Model Item", orderResponse.items().getFirst().productName());
+        assertEquals(warehouse.getId(), orderResponse.items().getFirst().warehouseId());
+        assertEquals("Main Warehouse 17", orderResponse.items().getFirst().warehouseName());
+        assertEquals(1, orderResponse.items().getFirst().quantity());
+        assertEquals(new BigDecimal("10.00"), orderResponse.items().getFirst().subtotal());
+
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> orderService.getOrderById(secondOrder.getId() + 1000L)
+        );
     }
 }

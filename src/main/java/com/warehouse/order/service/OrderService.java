@@ -1,26 +1,33 @@
 package com.warehouse.order.service;
 
+import com.warehouse.common.dto.PageResponse;
+import com.warehouse.common.exception.ResourceNotFoundException;
+import com.warehouse.inventory.entity.Inventory;
 import com.warehouse.inventory.entity.InventoryMovement;
 import com.warehouse.inventory.entity.InventoryMovementType;
 import com.warehouse.inventory.repository.InventoryRepository;
 import com.warehouse.inventory.repository.InventoryMovementRepository;
-import com.warehouse.order.repository.OrderRepository;
-import com.warehouse.product.repository.ProductRepository;
-import com.warehouse.warehouse.repository.WarehouseRepository;
-import org.springframework.stereotype.Service;
-import com.warehouse.order.dto.CreateOrderRequest;
-import com.warehouse.order.entity.Order;
-import org.springframework.transaction.annotation.Transactional;
-import com.warehouse.common.exception.ResourceNotFoundException;
-import com.warehouse.product.entity.Product;
-import com.warehouse.warehouse.entity.Warehouse;
 import com.warehouse.order.dto.CreateOrderItemRequest;
+import com.warehouse.order.dto.CreateOrderRequest;
+import com.warehouse.order.dto.OrderResponse;
+import com.warehouse.order.entity.Order;
 import com.warehouse.order.entity.OrderItem;
-import com.warehouse.inventory.entity.Inventory;
+import com.warehouse.order.entity.OrderStatus;
+import com.warehouse.order.mapper.OrderMapper;
+import com.warehouse.order.repository.OrderRepository;
+import com.warehouse.product.entity.Product;
+import com.warehouse.product.repository.ProductRepository;
+import com.warehouse.warehouse.entity.Warehouse;
+import com.warehouse.warehouse.repository.WarehouseRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -48,9 +55,35 @@ public class OrderService {
 
     @Transactional
     public Order createOrder(CreateOrderRequest request) {
+        return createOrderInternal(request, null);
+    }
+
+    @Transactional
+    public Order createOrder(CreateOrderRequest request, String idempotencyKey) {
+        return createOrderInternal(request, idempotencyKey);
+    }
+
+    private Order createOrderInternal(
+            CreateOrderRequest request,
+            String idempotencyKey
+    ) {
+        String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
+
+        if (normalizedKey != null) {
+            orderRepository.acquireIdempotencyLock(normalizedKey);
+
+            Optional<Order> existingOrder = orderRepository
+                    .findWithItemsByIdempotencyKey(normalizedKey);
+
+            if (existingOrder.isPresent()) {
+                return existingOrder.get();
+            }
+        }
+
         validateNoDuplicateItems(request);
 
         Order order = new Order();
+        order.setIdempotencyKey(normalizedKey);
 
         List<CreateOrderItemRequest> sortedItems = request.items().stream()
                 .sorted(
@@ -153,13 +186,46 @@ public class OrderService {
         }
     }
 
+    private String normalizeIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+
+        String normalizedKey = idempotencyKey.trim();
+
+        if (normalizedKey.length() > 255) {
+            throw new IllegalArgumentException(
+                    "Idempotency-Key must not exceed 255 characters"
+            );
+        }
+
+        return normalizedKey;
+    }
+
     private Order getOrder(Long orderId) {
-        return orderRepository.findById(orderId)
+        return orderRepository.findWithItemsById(orderId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Order not found with id: " + orderId
                         )
                 );
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<OrderResponse> getOrders(
+            OrderStatus status,
+            Pageable pageable
+    ) {
+        Page<Order> orders = status == null
+                ? orderRepository.findAll(pageable)
+                : orderRepository.findAllByStatus(status, pageable);
+
+        return PageResponse.from(orders.map(OrderMapper::toResponse));
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponse getOrderById(Long orderId) {
+        return OrderMapper.toResponse(getOrder(orderId));
     }
 
     @Transactional
