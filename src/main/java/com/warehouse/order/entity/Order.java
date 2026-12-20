@@ -28,6 +28,9 @@ public class Order {
     @Column(name = "idempotency_key", unique = true, length = 255)
     private String idempotencyKey;
 
+    @Column(name = "request_hash", length = 64)
+    private String requestHash;
+
     @OneToMany(
             mappedBy = "order",
             cascade = CascadeType.ALL,
@@ -63,6 +66,14 @@ public class Order {
 
     public void setIdempotencyKey(String idempotencyKey) {
         this.idempotencyKey = idempotencyKey;
+    }
+
+    public String getRequestHash() {
+        return requestHash;
+    }
+
+    public void setRequestHash(String requestHash) {
+        this.requestHash = requestHash;
     }
 
     public List<OrderItem> getItems() {

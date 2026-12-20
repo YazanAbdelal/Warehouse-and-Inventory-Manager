@@ -1,6 +1,7 @@
 package com.warehouse.order.service;
 
 import com.warehouse.common.dto.PageResponse;
+import com.warehouse.common.exception.IdempotencyConflictException;
 import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.inventory.entity.Inventory;
 import com.warehouse.inventory.entity.InventoryMovement;
@@ -68,6 +69,9 @@ public class OrderService {
             String idempotencyKey
     ) {
         String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
+        String requestHash = normalizedKey == null
+                ? null
+                : OrderRequestFingerprint.compute(request);
 
         if (normalizedKey != null) {
             orderRepository.acquireIdempotencyLock(normalizedKey);
@@ -76,7 +80,16 @@ public class OrderService {
                     .findWithItemsByIdempotencyKey(normalizedKey);
 
             if (existingOrder.isPresent()) {
-                return existingOrder.get();
+                Order order = existingOrder.get();
+
+                if (order.getRequestHash() != null
+                        && !order.getRequestHash().equals(requestHash)) {
+                    throw new IdempotencyConflictException(
+                            "Idempotency-Key was already used with a different request payload"
+                    );
+                }
+
+                return order;
             }
         }
 
@@ -84,6 +97,7 @@ public class OrderService {
 
         Order order = new Order();
         order.setIdempotencyKey(normalizedKey);
+        order.setRequestHash(requestHash);
 
         List<CreateOrderItemRequest> sortedItems = request.items().stream()
                 .sorted(

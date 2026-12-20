@@ -1,6 +1,7 @@
 package com.warehouse.order.service;
 
 import com.warehouse.common.dto.PageResponse;
+import com.warehouse.common.exception.IdempotencyConflictException;
 import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.inventory.entity.Inventory;
 import com.warehouse.inventory.entity.InventoryMovement;
@@ -695,6 +696,51 @@ class OrderServiceIntegrationTest {
         // Assert
         assertEquals(firstOrder.getId(), repeatedOrder.getId());
         assertEquals("order-idem-1", repeatedOrder.getIdempotencyKey());
+        assertEquals(
+                OrderRequestFingerprint.compute(request),
+                repeatedOrder.getRequestHash()
+        );
+        assertEquals(1, orderRepository.count());
+        assertEquals(1, orderItemRepository.count());
+        assertEquals(1, inventoryMovementRepository.count());
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, updatedInventory.getOnHand());
+        assertEquals(3, updatedInventory.getReserved());
+        assertEquals(7, updatedInventory.getAvailable());
+    }
+
+    @Test
+    void createOrder_shouldRejectSameIdempotencyKeyWithDifferentPayload() {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-15B", "Idempotent Conflict Item", "100.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 15B", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        CreateOrderRequest firstRequest = request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        );
+        CreateOrderRequest conflictingRequest = request(
+                product.getId(),
+                warehouse.getId(),
+                2
+        );
+
+        orderService.createOrder(firstRequest, "order-idem-conflict");
+
+        // Act & Assert
+        assertThrows(
+                IdempotencyConflictException.class,
+                () -> orderService.createOrder(
+                        conflictingRequest,
+                        "order-idem-conflict"
+                )
+        );
+
         assertEquals(1, orderRepository.count());
         assertEquals(1, orderItemRepository.count());
         assertEquals(1, inventoryMovementRepository.count());
@@ -762,6 +808,57 @@ class OrderServiceIntegrationTest {
             start.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void createOrder_shouldRejectConflictingPayloadForConcurrentSameIdempotencyKey()
+            throws Exception {
+        // Arrange
+        Product product = saveProduct("ORD-SKU-16B", "Concurrent Conflict Item", "50.00");
+        Warehouse warehouse = saveWarehouse("Main Warehouse 16B", "Haifa");
+        Inventory inventory = saveInventory(product, warehouse, 10);
+
+        CreateOrderRequest requestA = request(
+                product.getId(),
+                warehouse.getId(),
+                2
+        );
+        CreateOrderRequest requestB = request(
+                product.getId(),
+                warehouse.getId(),
+                3
+        );
+
+        // Act
+        List<String> outcomes = runConcurrently(
+                () -> orderService.createOrder(
+                        requestA,
+                        "order-idem-concurrent-conflict"
+                ).getStatus().name(),
+                () -> orderService.createOrder(
+                        requestB,
+                        "order-idem-concurrent-conflict"
+                ).getStatus().name()
+        );
+
+        // Assert: exactly one payload reserves stock; the other is rejected
+        assertEquals(1, outcomes.stream().filter("RESERVED"::equals).count());
+        assertEquals(1, outcomes.stream().filter("CONFLICT"::equals).count());
+        assertEquals(1, orderRepository.count());
+        assertEquals(1, orderItemRepository.count());
+        assertEquals(1, inventoryMovementRepository.count());
+
+        Order persistedOrder = orderRepository.findWithItemsById(
+                orderRepository.findAll().getFirst().getId()
+        ).orElseThrow();
+        int orderedQuantity = persistedOrder.getItems().getFirst().getQuantity();
+
+        Inventory updatedInventory = inventoryRepository
+                .findById(inventory.getId())
+                .orElseThrow();
+        assertEquals(10, updatedInventory.getOnHand());
+        assertEquals(orderedQuantity, updatedInventory.getReserved());
+        assertEquals(10 - orderedQuantity, updatedInventory.getAvailable());
     }
 
     @Test
@@ -840,6 +937,8 @@ class OrderServiceIntegrationTest {
                     return firstAction.call();
                 } catch (IllegalStateException exception) {
                     return "REJECTED";
+                } catch (IdempotencyConflictException exception) {
+                    return "CONFLICT";
                 }
             });
 
@@ -850,6 +949,8 @@ class OrderServiceIntegrationTest {
                     return secondAction.call();
                 } catch (IllegalStateException exception) {
                     return "REJECTED";
+                } catch (IdempotencyConflictException exception) {
+                    return "CONFLICT";
                 }
             });
 

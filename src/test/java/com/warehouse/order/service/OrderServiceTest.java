@@ -1,6 +1,7 @@
 package com.warehouse.order.service;
 
 import com.warehouse.common.dto.PageResponse;
+import com.warehouse.common.exception.IdempotencyConflictException;
 import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.inventory.entity.Inventory;
 import com.warehouse.inventory.entity.InventoryMovement;
@@ -803,6 +804,7 @@ class OrderServiceTest {
         CreateOrderRequest request = new CreateOrderRequest(List.of(
                 new CreateOrderItemRequest(10L, 20L, 3)
         ));
+        existingOrder.setRequestHash(OrderRequestFingerprint.compute(request));
 
         when(orderRepository.acquireIdempotencyLock("order-001"))
                 .thenReturn(1);
@@ -816,6 +818,86 @@ class OrderServiceTest {
         assertSame(existingOrder, result);
         verify(orderRepository).acquireIdempotencyLock("order-001");
         verify(orderRepository).findWithItemsByIdempotencyKey("order-001");
+        verifyNoInteractions(
+                inventoryRepository,
+                inventoryMovementRepository,
+                productRepository,
+                warehouseRepository
+        );
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void createOrder_withIdempotencyKeyAndDifferentPayload_shouldThrowConflict() {
+        // Arrange
+        Product product = product(10L, new BigDecimal("25.00"));
+        Warehouse warehouse = warehouse(20L);
+        Order existingOrder = reservedOrder(
+                100L,
+                product,
+                warehouse,
+                3,
+                new BigDecimal("25.00")
+        );
+        existingOrder.setIdempotencyKey("order-001");
+        existingOrder.setRequestHash(OrderRequestFingerprint.compute(
+                new CreateOrderRequest(List.of(
+                        new CreateOrderItemRequest(10L, 20L, 3)
+                ))
+        ));
+
+        CreateOrderRequest differentRequest = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(10L, 20L, 2)
+        ));
+
+        when(orderRepository.acquireIdempotencyLock("order-001"))
+                .thenReturn(1);
+        when(orderRepository.findWithItemsByIdempotencyKey("order-001"))
+                .thenReturn(Optional.of(existingOrder));
+
+        // Act & Assert
+        assertThrows(
+                IdempotencyConflictException.class,
+                () -> orderService.createOrder(differentRequest, "order-001")
+        );
+
+        verifyNoInteractions(
+                inventoryRepository,
+                inventoryMovementRepository,
+                productRepository,
+                warehouseRepository
+        );
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void createOrder_withIdempotencyKey_shouldIgnoreItemOrderWhenComparingPayload() {
+        // Arrange
+        CreateOrderRequest originalRequest = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(10L, 20L, 1),
+                new CreateOrderItemRequest(11L, 21L, 2)
+        ));
+        CreateOrderRequest reorderedRequest = new CreateOrderRequest(List.of(
+                new CreateOrderItemRequest(11L, 21L, 2),
+                new CreateOrderItemRequest(10L, 20L, 1)
+        ));
+        Order existingOrder = new Order();
+        ReflectionTestUtils.setField(existingOrder, "id", 100L);
+        existingOrder.setIdempotencyKey("order-003");
+        existingOrder.setRequestHash(
+                OrderRequestFingerprint.compute(originalRequest)
+        );
+
+        when(orderRepository.acquireIdempotencyLock("order-003"))
+                .thenReturn(1);
+        when(orderRepository.findWithItemsByIdempotencyKey("order-003"))
+                .thenReturn(Optional.of(existingOrder));
+
+        // Act
+        Order result = orderService.createOrder(reorderedRequest, "order-003");
+
+        // Assert
+        assertSame(existingOrder, result);
         verifyNoInteractions(
                 inventoryRepository,
                 inventoryMovementRepository,
@@ -857,6 +939,10 @@ class OrderServiceTest {
 
         // Assert
         assertEquals("order-002", result.getIdempotencyKey());
+        assertEquals(
+                OrderRequestFingerprint.compute(request),
+                result.getRequestHash()
+        );
         verify(orderRepository).acquireIdempotencyLock("order-002");
         verify(inventoryRepository).reserveStock(1L, 3);
     }
