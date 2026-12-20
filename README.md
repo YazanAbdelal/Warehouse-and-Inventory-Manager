@@ -31,9 +31,11 @@ The project focuses on transactional consistency: stock reservations and order f
   - Swagger UI at `/swagger-ui.html`.
 - **Operations**
   - Flyway database migrations.
-  - Spring Boot Actuator health endpoint.
-  - Docker Compose for local PostgreSQL.
-  - GitHub Actions CI with PostgreSQL + Testcontainers integration tests.
+  - Spring Boot Actuator health and info endpoints with liveness/readiness probes.
+  - Graceful shutdown support.
+  - Multi-stage `Dockerfile` running the application as a non-root user.
+  - Docker Compose for PostgreSQL and the application.
+  - GitHub Actions CI with PostgreSQL + Testcontainers integration tests and a Docker image build.
 
 ## Tech Stack
 
@@ -45,6 +47,7 @@ The project focuses on transactional consistency: stock reservations and order f
 - Flyway
 - springdoc-openapi / Swagger UI
 - JUnit 5, Mockito, Testcontainers
+- Docker / Docker Compose
 - Maven Wrapper
 
 ## Architecture
@@ -74,29 +77,48 @@ src/main/java/com/warehouse/
 ### Prerequisites
 
 - Java 21
-- Docker (for PostgreSQL and integration tests)
+- Docker with Compose support
 
-### Start PostgreSQL
-
-```bash
-docker compose up -d
-```
-
-### Run the application
+### Run the full stack with Docker Compose
 
 ```bash
-./mvnw spring-boot:run
+docker compose up --build -d
 ```
 
-The app starts on `http://localhost:8080` and Flyway applies all migrations automatically.
+This starts PostgreSQL and the application. The app is available at `http://localhost:8080`; Flyway applies all migrations automatically.
+
+Follow application logs with:
+
+```bash
+docker compose logs -f app
+```
+
+### Run locally for development
+
+Start only PostgreSQL:
+
+```bash
+docker compose up -d postgres
+```
+
+Run the application with the `dev` profile:
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+```
+
+The `dev` profile enables SQL logging. The application starts on `http://localhost:8080`.
 
 Useful URLs:
 
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
 - OpenAPI JSON: `http://localhost:8080/v3/api-docs`
 - Health check: `http://localhost:8080/actuator/health`
+- Liveness probe: `http://localhost:8080/actuator/health/liveness`
+- Readiness probe: `http://localhost:8080/actuator/health/readiness`
+- Application info: `http://localhost:8080/actuator/info`
 
-### Stop PostgreSQL and remove data
+### Stop and remove data
 
 ```bash
 docker compose down -v

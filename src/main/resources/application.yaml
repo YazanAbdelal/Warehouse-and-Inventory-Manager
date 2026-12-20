@@ -12,10 +12,35 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-    show-sql: true
 
   data:
     web:
       pageable:
         max-page-size: 100
+
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: ${spring.application.name}
+    description: Warehouse and inventory management API
+    version: 0.0.1-SNAPSHOT
 
