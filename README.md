@@ -118,7 +118,22 @@ List endpoints return a shared page envelope:
 }
 ```
 
-Common pagination parameters: `page`, `size`, and `sort` (for example `sort=createdAt,desc`).
+Common pagination parameters: `page`, `size`, and `sort` (for example `sort=createdAt,desc`). Page size is capped at `100`; invalid pagination, enum filters, or sort properties return `400 Bad Request`.
+
+Errors use a consistent JSON body:
+
+```json
+{
+  "timestamp": "2026-12-20T14:35:28.480",
+  "status": 404,
+  "error": "Not Found",
+  "message": "Product not found with id: 999",
+  "path": "/api/products/999",
+  "validationErrors": null
+}
+```
+
+Validation failures include a `validationErrors` map keyed by field name.
 
 ### Products
 
@@ -203,6 +218,7 @@ Test coverage includes:
 - PostgreSQL repository and concurrency tests using Testcontainers.
 - Order service integration tests, including concurrent oversell protection, concurrent idempotent order creation with payload conflict detection, and concurrent cancel/fulfill transition locking.
 - Catalog/inventory listing integration tests for pagination, search, and filtering.
+- HTTP-level MockMvc tests for status codes, validation errors, idempotency headers, malformed JSON, invalid enum filters, invalid sort properties, and page-size limits.
 
 `WarehouseManagementSystemApplicationTests` expects the local PostgreSQL from `compose.yaml` to be running on port `5432`. The other integration tests start isolated PostgreSQL containers through Testcontainers.
 

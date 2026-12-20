@@ -14,3 +14,8 @@ spring:
       ddl-auto: validate
     show-sql: true
 
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+

@@ -1,6 +1,7 @@
 package com.warehouse.warehouse.controller;
 
 import com.warehouse.common.dto.PageResponse;
+import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.warehouse.dto.WarehouseRequest;
 import com.warehouse.warehouse.dto.WarehouseResponse;
 import com.warehouse.warehouse.dto.WarehouseUpdateRequest;
@@ -13,7 +14,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -53,24 +53,26 @@ public class WarehouseController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<WarehouseResponse> getWarehouseById(
-            @PathVariable Long id
-    ) {
+    public WarehouseResponse getWarehouseById(@PathVariable Long id) {
         return warehouseService.getWarehouseById(id)
                 .map(this::toWarehouseResponse)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseThrow(() -> warehouseNotFound(id));
     }
 
     @PatchMapping("/{id}")
-    public ResponseEntity<WarehouseResponse> updateWarehouse(
+    public WarehouseResponse updateWarehouse(
             @PathVariable Long id,
             @Valid @RequestBody WarehouseUpdateRequest request
     ) {
         return warehouseService.updateWarehouse(id, request)
                 .map(this::toWarehouseResponse)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseThrow(() -> warehouseNotFound(id));
+    }
+
+    private ResourceNotFoundException warehouseNotFound(Long id) {
+        return new ResourceNotFoundException(
+                "Warehouse not found with id: " + id
+        );
     }
 
     private WarehouseResponse toWarehouseResponse(Warehouse warehouse) {

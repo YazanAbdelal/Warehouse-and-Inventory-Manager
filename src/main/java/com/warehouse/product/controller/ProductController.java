@@ -1,6 +1,7 @@
 package com.warehouse.product.controller;
 
 import com.warehouse.common.dto.PageResponse;
+import com.warehouse.common.exception.ResourceNotFoundException;
 import com.warehouse.product.dto.ProductRequest;
 import com.warehouse.product.dto.ProductResponse;
 import com.warehouse.product.entity.Product;
@@ -43,11 +44,8 @@ public class ProductController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<ProductResponse> getProductById(@PathVariable Long id) {
-        return productService.getProductById(id)
-                .map(this::toProductResponse)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public ProductResponse getProductById(@PathVariable Long id) {
+        return toProductResponse(getProduct(id));
     }
 
     @PostMapping
@@ -60,14 +58,13 @@ public class ProductController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<ProductResponse> updateProduct(
+    public ProductResponse updateProduct(
             @PathVariable Long id,
             @Valid @RequestBody ProductRequest request
     ) {
         return productService.updateProduct(id, request)
                 .map(this::toProductResponse)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseThrow(() -> productNotFound(id));
     }
 
     @DeleteMapping("/{id}")
@@ -76,10 +73,21 @@ public class ProductController {
         boolean deleted = productService.deleteProduct(id);
 
         if (!deleted) {
-            return ResponseEntity.notFound().build();
+            throw productNotFound(id);
         }
 
         return ResponseEntity.noContent().build();
+    }
+
+    private Product getProduct(Long id) {
+        return productService.getProductById(id)
+                .orElseThrow(() -> productNotFound(id));
+    }
+
+    private ResourceNotFoundException productNotFound(Long id) {
+        return new ResourceNotFoundException(
+                "Product not found with id: " + id
+        );
     }
 
     private ProductResponse toProductResponse(Product product) {

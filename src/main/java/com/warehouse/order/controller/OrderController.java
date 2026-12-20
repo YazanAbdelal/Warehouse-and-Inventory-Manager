@@ -36,7 +36,10 @@ public class OrderController {
         this.orderService = orderService;
     }
 
-    @Operation(summary = "Create an order and reserve stock")
+    @Operation(
+            summary = "Create an order and reserve stock",
+            description = "Reusing an Idempotency-Key with a different request payload returns 409 Conflict."
+    )
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public OrderResponse createOrder(
