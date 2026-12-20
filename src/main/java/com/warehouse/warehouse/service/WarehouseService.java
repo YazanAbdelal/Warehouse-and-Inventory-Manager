@@ -1,12 +1,14 @@
 package com.warehouse.warehouse.service;
 
 import com.warehouse.warehouse.dto.WarehouseRequest;
+import com.warehouse.warehouse.dto.WarehouseUpdateRequest;
 import com.warehouse.warehouse.entity.Warehouse;
 import com.warehouse.warehouse.repository.WarehouseRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import com.warehouse.warehouse.dto.WarehouseUpdateRequest;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -18,8 +20,20 @@ public class WarehouseService {
         this.warehouseRepository = warehouseRepository;
     }
 
-    public List<Warehouse> getAllWarehouses() {
-        return warehouseRepository.findAll();
+    @Transactional(readOnly = true)
+    public Page<Warehouse> getWarehouses(String search, Pageable pageable) {
+        if (search == null || search.isBlank()) {
+            return warehouseRepository.findAll(pageable);
+        }
+
+        String query = search.trim();
+
+        return warehouseRepository
+                .findByNameContainingIgnoreCaseOrLocationContainingIgnoreCase(
+                        query,
+                        query,
+                        pageable
+                );
     }
 
     public Warehouse createWarehouse(WarehouseRequest request) {

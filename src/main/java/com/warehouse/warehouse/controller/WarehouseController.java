@@ -1,19 +1,24 @@
 package com.warehouse.warehouse.controller;
 
+import com.warehouse.common.dto.PageResponse;
 import com.warehouse.warehouse.dto.WarehouseRequest;
 import com.warehouse.warehouse.dto.WarehouseResponse;
+import com.warehouse.warehouse.dto.WarehouseUpdateRequest;
 import com.warehouse.warehouse.entity.Warehouse;
 import com.warehouse.warehouse.service.WarehouseService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import com.warehouse.warehouse.dto.WarehouseUpdateRequest;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/warehouses")
+@Tag(name = "Warehouses", description = "Warehouse management operations")
 public class WarehouseController {
 
     private final WarehouseService warehouseService;
@@ -22,12 +27,20 @@ public class WarehouseController {
         this.warehouseService = warehouseService;
     }
 
+    @Operation(summary = "List warehouses with pagination and optional search")
     @GetMapping
-    public List<WarehouseResponse> getAllWarehouses() {
-        return warehouseService.getAllWarehouses()
-                .stream()
-                .map(this::toWarehouseResponse)
-                .toList();
+    public PageResponse<WarehouseResponse> getAllWarehouses(
+            @RequestParam(required = false) String search,
+            @PageableDefault(
+                    size = 20,
+                    sort = "name",
+                    direction = Sort.Direction.ASC
+            ) Pageable pageable
+    ) {
+        return PageResponse.from(
+                warehouseService.getWarehouses(search, pageable)
+                        .map(this::toWarehouseResponse)
+        );
     }
 
     @PostMapping

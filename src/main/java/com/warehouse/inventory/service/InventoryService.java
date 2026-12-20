@@ -1,23 +1,23 @@
 package com.warehouse.inventory.service;
 
+import com.warehouse.common.dto.PageResponse;
+import com.warehouse.common.exception.DuplicateResourceException;
+import com.warehouse.common.exception.ResourceNotFoundException;
+import com.warehouse.inventory.dto.InventoryAdjustmentRequest;
+import com.warehouse.inventory.dto.InventoryMovementResponse;
 import com.warehouse.inventory.entity.Inventory;
+import com.warehouse.inventory.entity.InventoryMovement;
+import com.warehouse.inventory.entity.InventoryMovementType;
+import com.warehouse.inventory.repository.InventoryMovementRepository;
 import com.warehouse.inventory.repository.InventoryRepository;
 import com.warehouse.product.entity.Product;
 import com.warehouse.product.repository.ProductRepository;
 import com.warehouse.warehouse.entity.Warehouse;
 import com.warehouse.warehouse.repository.WarehouseRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.warehouse.common.exception.ResourceNotFoundException;
-import com.warehouse.common.exception.DuplicateResourceException;
-import com.warehouse.inventory.repository.InventoryMovementRepository;
-import com.warehouse.inventory.dto.InventoryAdjustmentRequest;
-import com.warehouse.inventory.entity.InventoryMovement;
-import com.warehouse.inventory.entity.InventoryMovementType;
-import com.warehouse.common.exception.ResourceNotFoundException;
-import com.warehouse.inventory.dto.InventoryMovementResponse;
-
-import java.util.List;
 
 @Service
 public class InventoryService {
@@ -69,13 +69,43 @@ public class InventoryService {
     }
 
     @Transactional(readOnly = true)
-    public List<Inventory> getInventoryByWarehouse(Long warehouseId) {
-        return inventoryRepository.findAllByWarehouseId(warehouseId);
+    public Page<Inventory> getInventoryByWarehouse(
+            Long warehouseId,
+            String search,
+            Pageable pageable
+    ) {
+        if (search == null || search.isBlank()) {
+            return inventoryRepository.findByWarehouseId(
+                    warehouseId,
+                    pageable
+            );
+        }
+
+        return inventoryRepository.searchByWarehouseId(
+                warehouseId,
+                search.trim(),
+                pageable
+        );
     }
 
     @Transactional(readOnly = true)
-    public List<Inventory> getInventoryByProduct(Long productId) {
-        return inventoryRepository.findAllByProductId(productId);
+    public Page<Inventory> getInventoryByProduct(
+            Long productId,
+            String search,
+            Pageable pageable
+    ) {
+        if (search == null || search.isBlank()) {
+            return inventoryRepository.findByProductId(
+                    productId,
+                    pageable
+            );
+        }
+
+        return inventoryRepository.searchByProductId(
+                productId,
+                search.trim(),
+                pageable
+        );
     }
 
     @Transactional
@@ -135,25 +165,44 @@ public class InventoryService {
     }
 
     @Transactional(readOnly = true)
-    public List<InventoryMovementResponse> getInventoryMovements(Long inventoryId) {
-
+    public PageResponse<InventoryMovementResponse> getInventoryMovements(
+            Long inventoryId,
+            InventoryMovementType movementType,
+            Pageable pageable
+    ) {
         if (!inventoryRepository.existsById(inventoryId)) {
             throw new ResourceNotFoundException("Inventory record not found");
         }
 
-        return inventoryMovementRepository
-                .findAllByInventoryIdOrderByCreatedAtDesc(inventoryId)
-                .stream()
-                .map(movement -> new InventoryMovementResponse(
-                        movement.getId(),
-                        movement.getInventory().getId(),
-                        movement.getMovementType().name(),
-                        movement.getOnHandChange(),
-                        movement.getReservedChange(),
-                        movement.getReason(),
-                        movement.getCreatedAt()
-                ))
-                .toList();
+        Page<InventoryMovement> movements = movementType == null
+                ? inventoryMovementRepository.findByInventoryId(
+                        inventoryId,
+                        pageable
+                )
+                : inventoryMovementRepository
+                        .findByInventoryIdAndMovementType(
+                                inventoryId,
+                                movementType,
+                                pageable
+                        );
+
+        return PageResponse.from(
+                movements.map(this::toMovementResponse)
+        );
+    }
+
+    private InventoryMovementResponse toMovementResponse(
+            InventoryMovement movement
+    ) {
+        return new InventoryMovementResponse(
+                movement.getId(),
+                movement.getInventory().getId(),
+                movement.getMovementType().name(),
+                movement.getOnHandChange(),
+                movement.getReservedChange(),
+                movement.getReason(),
+                movement.getCreatedAt()
+        );
     }
 
     @Transactional

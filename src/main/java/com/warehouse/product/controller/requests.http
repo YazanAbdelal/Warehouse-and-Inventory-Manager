@@ -9,8 +9,11 @@ Content-Type: application/json
   "price": 3500.00
 }
 
-### fetch all products
-GET http://localhost:8080/api/products
+### fetch products (paginated, sorted, optional search)
+GET http://localhost:8080/api/products?page=0&size=20&sort=createdAt,desc
+
+### search products by SKU or name
+GET http://localhost:8080/api/products?search=laptop&page=0&size=20
 
 ### fetch product by ID (exists)
 GET http://localhost:8080/api/products/1
